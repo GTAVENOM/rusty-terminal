@@ -1,0 +1,34 @@
+use clap::Parser;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "rusty-cli",
+    version = "0.1.0",
+    about = "Translate natural language to bash commands and answer terminal questions using local Ollama.",
+    after_help = "EXAMPLES:\n  rusty-cli -c \"find all python files in this directory\"\n  rusty-cli -c \"create folder called test_dir\" -x\n  rusty-cli -q \"what does chmod +x do?\""
+)]
+pub struct Cli {
+    /// Natural language prompt to translate into a bash command
+    #[arg(short = 'c', long = "command", value_name = "PROMPT", conflicts_with = "question")]
+    pub command: Option<String>,
+
+    /// Ask a question about bash commands, flags, or shell concepts
+    #[arg(short = 'q', long = "question", value_name = "QUERY", conflicts_with = "command")]
+    pub question: Option<String>,
+
+    /// Request a detailed answer directly in question mode (-q)
+    #[arg(short = 'd', long = "detailed", default_value_t = false)]
+    pub detailed: bool,
+
+    /// Force execution of write/mutating commands without asking for confirmation
+    #[arg(short = 'x', long = "execute", default_value_t = false)]
+    pub execute: bool,
+
+    /// Ollama model name
+    #[arg(short = 'm', long = "model", default_value = "qwen2.5-coder:1.5b")]
+    pub model: String,
+
+    /// Ollama host base URL
+    #[arg(long = "host", default_value = "http://127.0.0.1:11434")]
+    pub host: String,
+}
