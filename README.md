@@ -4,14 +4,15 @@
 
 ## Features
 
-- **Natural Language Translation (`-c`)**: Translates queries like *"find all rust files"* into accurate bash commands.
-- **Strict JSON Schema Enforcement**: Communicates with Ollama using structured schema (`format`) constraints.
-- **Safe Command Classification**:
-  - **Read / Inspection Commands** (`ls`, `find`, `cat`, `grep`, `pwd`, `head`, `tail`, `wc`, `which`, `echo`): Automatically executed without manual prompts.
-  - **Write / Mutation Commands** (`mkdir`, `touch`, `cp`, `mv`): Highlights state changes and prompts for interactive confirmation `[y/N]` unless overridden with `-x`.
-- **Destructive Command Safeguards**: Restricts unmonitored commands (like `rm`, `sudo`, `dd`, `mkfs`) until dedicated multi-step safety checks are added in future versions.
-- **Question / Explainer Mode (`-q`)**: Ask freeform questions about bash commands, arguments, or shell concepts in plain text.
-- **Local & Private**: Powered by local Ollama models (`qwen2.5-coder:1.5b` by default).
+- **Semantic Action IR**: Translates natural language into structured semantic parameters instead of raw shell strings, avoiding quoting and flag errors.
+- **Dynamic Command Registry**: A single source of truth defining commands (`mkdir`, `find`, `list`, `copy`, `move`, `change_directory`, `grep`), parameters, semantic defaults, and capability policies.
+- **Action-Specific JSON Schema Generation**: Generates strict, discriminated `anyOf` schemas for Ollama (`additionalProperties: false`) ensuring the model only emits parameters valid for the chosen action.
+- **Structured Process Invocation**: Executes processes directly using `std::process::Command::new(executable).args(argv)` (zero `sh -c` shell interpolation).
+- **First-Class Outcomes**:
+  - `unsupported`: Cleanly rejects out-of-bounds requests without approximating them with dangerous commands.
+  - `clarify`: Asks clarifying questions for ambiguous requests.
+- **Process Boundary Awareness**: Handles special operations like `change_directory` cleanly, reporting directory existence and providing the exact `cd` snippet.
+- **Terminal Markdown Formatting**: Powered by `termimad` for clean ANSI-styled output.
 
 ---
 
@@ -98,6 +99,7 @@ We maintain detailed records of prompts, JSON schemas, raw Ollama request/respon
   - [Safety Guardrails & Adversarial Analysis](./docs/iteration_01_mvp/safety_guardrails.md)
   - [Question Mode Evaluation](./docs/iteration_01_mvp/question_mode.md)
 - [Iteration 02 (Terminal Formatting with Termimad)](./docs/iteration_02_terminal_formatting/overview.md)
+- [Iteration 03 (Dynamic Command Registry & Semantic Action Architecture)](./docs/iteration_03_command_registry/overview.md)
 
 ---
 

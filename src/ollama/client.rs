@@ -1,5 +1,7 @@
-use super::models::{ChatMessage, ChatRequest, ChatResponse, CommandResponse};
-use super::schemas::command_json_schema;
+use super::config::InferenceConfig;
+use super::models::{ActionResponseRaw, ChatMessage, ChatRequest, ChatResponse};
+use crate::ir::ActionIR;
+use crate::registry::CommandRegistry;
 use anyhow::{Context, Result};
 use std::env;
 
@@ -21,34 +23,19 @@ impl OllamaClient {
         }
     }
 
-    /// Health check to ensure Ollama is accessible
-    #[allow(dead_code)]
-    pub async fn check_health(&self) -> Result<()> {
-        let endpoint = format!("{}/api/tags", self.base_url);
-        self.client
-            .get(&endpoint)
-            .send()
-            .await
-            .with_context(|| {
-                format!(
-                    "Unable to connect to Ollama at '{}'. Please make sure Ollama is running ('ollama serve').",
-                    self.base_url
-                )
-            })?;
-        Ok(())
-    }
-
-    /// Translates a natural language prompt into a structured command response adhering to the JSON schema.
-    pub async fn translate_command(&self, prompt: &str) -> Result<CommandResponse> {
+    /// Translates a natural language prompt into an ActionIR representation
+    /// using the dynamic JSON Schema derived from the CommandRegistry and
+    /// explicit deterministic inference options.
+    /// Returns both the parsed ActionIR and the raw JSON string from Ollama.
+    pub async fn parse_action(
+        &self,
+        prompt: &str,
+        registry: &CommandRegistry,
+        config: &InferenceConfig,
+    ) -> Result<(ActionIR, String)> {
         let os = env::consts::OS;
-        let system_prompt = format!(
-            "You are a specialized Unix/Bash command generator running on {os}. \
-            Translate the user's natural language request into an exact bash command. \
-            Pick the base_command strictly from the allowed enum. \
-            The 'command' field MUST be the complete executable command line starting with the base_command \
-            (e.g., 'mkdir my_folder' or 'find . -name \"*.py\"'). Never omit the base_command from 'command'. \
-            Provide a clear and concise explanation of what the command does and how its flags work.",
-        );
+        let system_prompt = registry.generate_system_prompt(os);
+        let schema = registry.generate_json_schema();
 
         let request = ChatRequest {
             model: self.model.clone(),
@@ -62,7 +49,8 @@ impl OllamaClient {
                     content: prompt.to_string(),
                 },
             ],
-            format: Some(command_json_schema()),
+            format: Some(schema),
+            options: Some(config.clone()),
             stream: false,
         };
 
@@ -85,19 +73,22 @@ impl OllamaClient {
             .await
             .context("Failed to parse Ollama chat response")?;
 
-        let parsed: CommandResponse = serde_json::from_str(&chat_res.message.content).with_context(|| {
+        let raw_content = chat_res.message.content.clone();
+        let raw: ActionResponseRaw = serde_json::from_str(&raw_content).with_context(|| {
             format!(
-                "Failed to deserialize model response into CommandResponse schema. Raw content: {}",
-                chat_res.message.content
+                "Failed to deserialize model response into ActionResponseRaw. Raw content: {}",
+                raw_content
             )
         })?;
 
-        Ok(parsed)
+        let action_ir = raw
+            .into_action_ir()
+            .map_err(|e| anyhow::anyhow!("Action mapping error: {}", e))?;
+
+        Ok((action_ir, raw_content))
     }
 
     /// Freeform question mode - answers terminal and bash questions in plain text.
-    /// If `detailed` is false, asks for a very brief answer for speed.
-    /// If `detailed` is true, asks for a comprehensive explanation with syntax, flags, and examples.
     pub async fn ask_question(&self, query: &str, detailed: bool) -> Result<String> {
         let os = env::consts::OS;
         let system_prompt = if detailed {
@@ -127,6 +118,7 @@ impl OllamaClient {
                 },
             ],
             format: None,
+            options: Some(InferenceConfig::creative()),
             stream: false,
         };
 

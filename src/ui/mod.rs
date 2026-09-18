@@ -1,4 +1,9 @@
+use crate::ir::value::SemanticValue;
+use crate::ir::CommandAction;
+use crate::registry::capability::CapabilitySet;
+use crate::registry::spec::ExecutionTarget;
 use colored::*;
+use std::collections::HashMap;
 use termimad::{crossterm::style::Color, MadSkin};
 
 /// Builds and returns a tailored terminal skin for formatting markdown responses.
@@ -21,22 +26,63 @@ pub fn render_markdown(text: &str) {
     skin.print_text(text.trim());
 }
 
-pub fn print_command_card(base_cmd: &str, command: &str, explanation: &str, is_write: bool) {
-    let mode_badge = if is_write {
-        "[WRITE / MUTATION]".yellow().bold()
+pub fn print_action_card(
+    action: &CommandAction,
+    capabilities: &CapabilitySet,
+    parameters: &HashMap<String, SemanticValue>,
+    target: &ExecutionTarget,
+) {
+    let cap_names: Vec<&str> = capabilities.iter().map(|c| c.name()).collect();
+    let badge = if capabilities.requires_confirmation() {
+        format!("[{}]", cap_names.join(", ").to_uppercase()).yellow().bold()
     } else {
-        "[READ-ONLY / SAFE]".green().bold()
+        format!("[{}]", cap_names.join(", ").to_uppercase()).green().bold()
     };
 
     println!();
-    println!("{}  {}", "Base Utility:".bold(), base_cmd.cyan());
-    println!("{}  {}", "Classification:".bold(), mode_badge);
+    println!("{}  {}", "Semantic Action:".bold(), action.command.as_str().cyan().bold());
+    println!("{}  {}", "Capabilities:   ".bold(), badge);
     println!();
-    println!("{}", "Generated Command:".bold());
-    println!("  {}", command.bright_cyan().bold());
+    println!("{}", "Semantic Parameters:".bold());
+    for (k, v) in parameters {
+        println!("  {}: {}", k.cyan(), v.to_display_string().bright_white());
+    }
     println!();
-    println!("{}", "Explanation:".bold());
-    render_markdown(explanation);
+    println!("{}", "Built Execution Target:".bold());
+    match target {
+        ExecutionTarget::Process { executable, argv } => {
+            let formatted_args: Vec<String> = argv
+                .iter()
+                .map(|a| {
+                    if a.contains(' ') || a.is_empty() {
+                        format!("\"{}\"", a)
+                    } else {
+                        a.clone()
+                    }
+                })
+                .collect();
+            println!("  {} {}", executable.bright_cyan().bold(), formatted_args.join(" ").bright_yellow());
+        }
+        ExecutionTarget::Builtin(crate::registry::spec::BuiltinAction::ChangeDirectory { target_path }) => {
+            println!("  {} \"{}\"", "builtin cd ->".bright_cyan().bold(), target_path.bright_yellow());
+        }
+    }
+    println!();
+}
+
+pub fn print_unsupported(reason: &str) {
+    println!();
+    println!("{}", "=== Action Not Supported ===".red().bold());
+    println!();
+    println!("  {}", reason);
+    println!();
+}
+
+pub fn print_clarify(question: &str) {
+    println!();
+    println!("{}", "=== Clarification Needed ===".yellow().bold());
+    println!();
+    println!("  {}", question.bright_white().bold());
     println!();
 }
 
@@ -59,4 +105,63 @@ pub fn print_error(msg: &str) {
     eprintln!();
     eprintln!("{} {}", "Error:".red().bold(), msg);
     eprintln!();
+}
+
+pub struct DiagnosticContext<'a> {
+    pub user_input: &'a str,
+    pub entities: &'a [crate::entity::Entity],
+    pub model: &'a str,
+    pub host: &'a str,
+    pub temperature: f32,
+    pub raw_json: &'a str,
+    pub action_name: &'a str,
+    pub validated_params: Option<&'a HashMap<String, SemanticValue>>,
+    pub target: Option<&'a ExecutionTarget>,
+}
+
+pub fn print_diagnostic_trace(ctx: &DiagnosticContext) {
+    println!();
+    println!("{}", "=================== DIAGNOSTIC TRACE (-v) ===================".magenta().bold());
+    println!("{}: {:?}", "1. User Input".bold(), ctx.user_input);
+
+    if ctx.entities.is_empty() {
+        println!("{}: none detected", "2. Resolved Entities".bold());
+    } else {
+        println!("{}:", "2. Resolved Entities".bold());
+        for e in ctx.entities {
+            println!("   - [{}] raw: {:?} -> resolved: {:?}", e.kind.as_str().cyan(), e.raw_value, e.resolved_value);
+        }
+    }
+
+    println!("{}:", "3. Model Configuration".bold());
+    println!("   - Host: {}", ctx.host);
+    println!("   - Model: {}", ctx.model);
+    println!("   - Temperature: {}", ctx.temperature);
+
+    println!("{}:", "4. LLM Raw JSON".bold());
+    println!("   {}", ctx.raw_json.trim());
+
+    println!("{}: {}", "5. Parsed Action".bold(), ctx.action_name.cyan().bold());
+
+    if let Some(params) = ctx.validated_params {
+        println!("{}:", "6. Validated & Resolved Parameters".bold());
+        for (k, v) in params {
+            println!("   - {}: {:?}", k.cyan(), v.to_display_string());
+        }
+    }
+
+    if let Some(t) = ctx.target {
+        match t {
+            ExecutionTarget::Process { executable, argv } => {
+                println!("{}: {}", "7. Executable".bold(), executable.bright_cyan().bold());
+                println!("{}: {:?}", "8. Arguments (argv)".bold(), argv);
+            }
+            ExecutionTarget::Builtin(crate::registry::spec::BuiltinAction::ChangeDirectory { target_path }) => {
+                println!("{}: {}", "7. Executable".bold(), "builtin change_directory".bright_cyan().bold());
+                println!("{}: {:?}", "8. Target Path".bold(), target_path);
+            }
+        }
+    }
+    println!("{}", "=============================================================".magenta().bold());
+    println!();
 }

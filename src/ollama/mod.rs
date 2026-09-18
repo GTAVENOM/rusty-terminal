@@ -1,5 +1,6 @@
 pub mod client;
+pub mod config;
 pub mod models;
-pub mod schemas;
 
 pub use client::OllamaClient;
+pub use config::InferenceConfig;

@@ -18,8 +18,12 @@ docs/
 │   ├── write_commands.md               # Mutating/Write command generation (mkdir, touch)
 │   ├── safety_guardrails.md            # Destructive command defense & evasion analysis
 │   └── question_mode.md                # Freeform terminal question answering (-q)
-└── iteration_02_terminal_formatting/   # Iteration 02: Rich Terminal Markdown Formatting
-    └── overview.md                     # Termimad integration, skin design, and before/after comparisons
+├── iteration_02_terminal_formatting/   # Iteration 02: Rich Terminal Markdown Formatting
+│   └── overview.md                     # Termimad integration, skin design, and before/after comparisons
+├── iteration_03_command_registry/      # Iteration 03: Dynamic Command Registry & Semantic Action Architecture
+│   └── overview.md                     # ActionIR, CommandRegistry, parameter validation, and process execution
+└── iteration_04_deterministic_inference/ # Iteration 04: Deterministic Inference, Spec Examples & Entities
+    └── overview.md                     # Temperature 0, semantic descriptions, @path{} resolution, and diagnostics
 ```
 
 ## How to Record a New Feature or Iteration

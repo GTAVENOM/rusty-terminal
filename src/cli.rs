@@ -31,4 +31,12 @@ pub struct Cli {
     /// Ollama host base URL
     #[arg(long = "host", default_value = "http://127.0.0.1:11434")]
     pub host: String,
+
+    /// Explicit inference temperature override (default: 0.0 for -c, 0.7 for -q)
+    #[arg(long = "temperature")]
+    pub temperature: Option<f32>,
+
+    /// Enable verbose diagnostic trace logging (shows full transformation pipeline)
+    #[arg(short = 'v', long = "verbose", default_value_t = false)]
+    pub verbose: bool,
 }

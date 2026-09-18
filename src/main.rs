@@ -1,15 +1,21 @@
 mod cli;
-mod commands;
+mod entity;
+mod executor;
+mod ir;
 mod ollama;
-mod runner;
+mod registry;
 mod ui;
+mod validation;
 
 use clap::Parser;
 use cli::Cli;
-use commands::validator::{normalize_command, validate_command};
-use commands::CommandType;
-use ollama::OllamaClient;
 use colored::*;
+use executor::{execute_target, prompt_confirmation, PolicyEngine};
+use ir::ActionIR;
+use ollama::{InferenceConfig, OllamaClient};
+use registry::CommandRegistry;
+use validation::validate_and_process;
+use std::io::Read;
 
 #[tokio::main]
 async fn main() {
@@ -19,7 +25,7 @@ async fn main() {
     if args.command.is_none() && args.question.is_none() {
         eprintln!("{}", "No action specified.".yellow().bold());
         eprintln!("Usage:");
-        eprintln!("  rusty-cli -c <PROMPT>    Translate natural language into a bash command");
+        eprintln!("  rusty-cli -c <PROMPT>    Translate natural language into a semantic terminal action");
         eprintln!("  rusty-cli -q <QUERY>     Ask a question about bash commands or flags");
         eprintln!();
         eprintln!("Run 'rusty-cli --help' for more details.");
@@ -84,44 +90,140 @@ async fn main() {
         return;
     }
 
-    // 2. Command Mode (-c)
-    if let Some(prompt) = args.command {
-        println!("{}", "Translating prompt to bash command...".dimmed());
-        let response = match client.translate_command(&prompt).await {
-            Ok(resp) => resp,
+    // 2. Command Mode (-c) via Semantic Action Architecture
+    if let Some(raw_cmd) = args.command {
+        let raw_prompt = if raw_cmd == "-" {
+            let mut buffer = String::new();
+            std::io::stdin().read_to_string(&mut buffer).ok();
+            buffer.trim().to_string()
+        } else {
+            raw_cmd
+        };
+
+        // Deterministic Entity Resolution (@path{...}, @url{...})
+        let resolved = entity::parse_and_resolve_entities(&raw_prompt);
+
+        let registry = CommandRegistry::default_registry();
+        let temperature = args.temperature.unwrap_or(0.0);
+        let inference_config = InferenceConfig::with_temperature(temperature);
+
+        println!("{}", "Resolving natural language to semantic action...".dimmed());
+        let (action_ir, raw_json) = match client
+            .parse_action(&resolved.processed_prompt, &registry, &inference_config)
+            .await
+        {
+            Ok(res) => res,
             Err(e) => {
                 ui::print_error(&format!("{:#}", e));
                 std::process::exit(1);
             }
         };
 
-        // Normalize command (ensures it starts with base command)
-        let full_command = normalize_command(&response.base_command, &response.command);
-
-        // Validate command against GenericCommand enum and disallowed list
-        let generic_cmd = match validate_command(&response.base_command, &full_command) {
-            Ok(cmd) => cmd,
-            Err(e) => {
-                ui::print_error(&format!("{}", e));
-                std::process::exit(1);
+        match action_ir {
+            ActionIR::Unsupported { reason } => {
+                if args.verbose {
+                    ui::print_diagnostic_trace(&ui::DiagnosticContext {
+                        user_input: &raw_prompt,
+                        entities: &resolved.entities,
+                        model: &args.model,
+                        host: &args.host,
+                        temperature,
+                        raw_json: &raw_json,
+                        action_name: "unsupported",
+                        validated_params: None,
+                        target: None,
+                    });
+                }
+                ui::print_unsupported(&reason);
             }
-        };
+            ActionIR::Clarify { question } => {
+                if args.verbose {
+                    ui::print_diagnostic_trace(&ui::DiagnosticContext {
+                        user_input: &raw_prompt,
+                        entities: &resolved.entities,
+                        model: &args.model,
+                        host: &args.host,
+                        temperature,
+                        raw_json: &raw_json,
+                        action_name: "clarify",
+                        validated_params: None,
+                        target: None,
+                    });
+                }
+                ui::print_clarify(&question);
+            }
+            ActionIR::Execute(cmd_action) => {
+                let spec = match registry.get(cmd_action.command) {
+                    Some(s) => s,
+                    None => {
+                        ui::print_error(&format!("Action '{}' is not registered in system", cmd_action.command));
+                        std::process::exit(1);
+                    }
+                };
 
-        let cmd_type = generic_cmd.command_type();
-        let is_write = cmd_type == CommandType::Write;
+                // Pipeline: Validate -> Apply Defaults -> Resolve Paths
+                let validated_params = match validate_and_process(&registry, &cmd_action) {
+                    Ok(params) => params,
+                    Err(e) => {
+                        ui::print_error(&format!("Validation failed: {}", e));
+                        std::process::exit(1);
+                    }
+                };
 
-        // Print command details to stdout
-        ui::print_command_card(
-            &response.base_command,
-            &full_command,
-            &response.explanation,
-            is_write,
-        );
+                // Pipeline: Build argv via CommandBuilder
+                let builder = spec.builder();
+                let target = match builder.build_execution_target(&validated_params) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        ui::print_error(&format!("Argument building failed: {}", e));
+                        std::process::exit(1);
+                    }
+                };
 
-        // Handle execution (auto for read, confirm or -x for write)
-        if let Err(e) = runner::handle_execution(&full_command, cmd_type, args.execute) {
-            ui::print_error(&format!("Execution failed: {:#}", e));
-            std::process::exit(1);
+                // Diagnostic Logging if -v is enabled
+                if args.verbose {
+                    ui::print_diagnostic_trace(&ui::DiagnosticContext {
+                        user_input: &raw_prompt,
+                        entities: &resolved.entities,
+                        model: &args.model,
+                        host: &args.host,
+                        temperature,
+                        raw_json: &raw_json,
+                        action_name: cmd_action.command.as_str(),
+                        validated_params: Some(&validated_params),
+                        target: Some(&target),
+                    });
+                }
+
+                // Display structured Action Card
+                ui::print_action_card(
+                    &cmd_action,
+                    &spec.capabilities(),
+                    &validated_params,
+                    &target,
+                );
+
+                // Pipeline: Policy check (check if capability requires confirmation)
+                if PolicyEngine::requires_confirmation(&spec.capabilities(), args.execute) {
+                    match prompt_confirmation() {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            println!("{}", "Execution skipped.".yellow());
+                            return;
+                        }
+                        Err(e) => {
+                            ui::print_error(&format!("Confirmation input error: {:#}", e));
+                            std::process::exit(1);
+                        }
+                    }
+                }
+
+                // Pipeline: Execute Target (direct process or builtin)
+                if let Err(e) = execute_target(&target) {
+                    ui::print_error(&format!("Execution failed: {:#}", e));
+                    std::process::exit(1);
+                }
+            }
         }
     }
 }
