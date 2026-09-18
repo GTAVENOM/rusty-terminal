@@ -86,6 +86,25 @@ pub fn print_clarify(question: &str) {
     println!();
 }
 
+pub fn prompt_clarification_input(prompt_label: &str) -> Option<String> {
+    use std::io::{self, Write};
+    print!("{} ", prompt_label.bright_cyan().bold());
+    io::stdout().flush().ok();
+
+    let mut input = String::new();
+    match io::stdin().read_line(&mut input) {
+        Ok(n) if n > 0 => {
+            let trimmed = input.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }
+        _ => None,
+    }
+}
+
 pub fn print_question_answer(query: &str, answer: &str, is_detailed: bool) {
     let mode_badge = if is_detailed {
         "[DETAILED EXPLANATION]".bright_blue().bold()

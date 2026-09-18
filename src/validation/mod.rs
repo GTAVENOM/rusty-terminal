@@ -1,6 +1,9 @@
 pub mod error;
+pub mod placeholder;
 
 pub use error::ValidationError;
+#[allow(unused_imports)]
+pub use placeholder::{PlaceholderGuard, PlaceholderIssue};
 
 use crate::ir::value::SemanticValue;
 use crate::ir::CommandAction;

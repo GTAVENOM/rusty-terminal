@@ -98,11 +98,15 @@ impl CommandRegistry {
                - \"start a Minecraft server\" -> action = \"unsupported\"\n\
                - \"delete all files in the current folder\" -> action = \"unsupported\"\n\
                - \"check git status\" -> action = \"unsupported\"\n\
-            3. CLARIFY: Use 'clarify' ONLY when a critical piece of information is missing that cannot be reasonably inferred with defaults, and is strictly required to construct a meaningful action.\n\
-               Examples:\n\
-               - \"find the old files\" -> action = \"clarify\" (missing age, time criteria, or search pattern)\n\
-               - \"copy this somewhere safe\" -> action = \"clarify\" (target destination is completely missing)\n\
-               - \"move it there\" -> action = \"clarify\" (both source and destination are unspecified)\n\
+            3. CLARIFY: Pronoun & ambiguity handling. Use 'clarify' whenever critical information is missing, or when the request contains ambiguous pronouns or placeholder references without antecedents (such as 'it', 'this', 'that', 'there', 'them', 'somewhere safe', 'usual place', 'the file', 'the folder') and no specific path is given via typed entities (@path{...}).\n\
+               - NEVER hallucinate placeholder parameter values (e.g. source: \"it\", source: \"this file\", destination: \"safe place\", destination: \"usual place\", or destination: \"there\").\n\
+               - When a search request uses vague descriptors without concrete criteria (such as 'the old files', 'the files I need', 'everything important', 'thing I was looking for') and no specific extension or filename is specified, you MUST return action = 'clarify'. NEVER invent or guess extensions like '*.log' or '*.txt'.\n\
+               - Examples of clarification requests:\n\
+                 * \"copy this somewhere safe\" -> action = \"clarify\", question = \"Which file would you like to copy, and where would you like to copy it?\"\n\
+                 * \"move it to the backup folder\" -> action = \"clarify\", question = \"Which file or folder does 'it' refer to?\"\n\
+                 * \"find the old files\" -> action = \"clarify\", question = \"What file pattern or age criteria are you looking for?\"\n\
+                 * \"put this there\" -> action = \"clarify\", question = \"Which file or folder would you like to move, and to what destination?\"\n\
+                 * \"move the file to the usual place\" -> action = \"clarify\", question = \"Which file would you like to move, and what is the destination path?\"\n\
                Do NOT clarify if reasonable defaults exist (e.g. 'find python files' defaults to search path '.').\n\
             4. SEMANTIC PARAMETERS ONLY (PREVENT SHELL SYNTAX LEAKAGE):\n\
                - Do NOT construct shell expressions or flags inside parameter values (e.g. never output '**/*.py', 'find ./dir', 'grep -i').\n\

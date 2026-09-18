@@ -14,7 +14,7 @@ use executor::{execute_target, prompt_confirmation, PolicyEngine};
 use ir::ActionIR;
 use ollama::{InferenceConfig, OllamaClient};
 use registry::CommandRegistry;
-use validation::validate_and_process;
+use validation::{validate_and_process, PlaceholderGuard};
 use std::io::Read;
 
 #[tokio::main]
@@ -152,7 +152,50 @@ async fn main() {
                 }
                 ui::print_clarify(&question);
             }
-            ActionIR::Execute(cmd_action) => {
+            ActionIR::Execute(mut cmd_action) => {
+                // Pre-validation guard: Check for ambiguous placeholder pronouns and ungrounded targets
+                if let Some(issues) = PlaceholderGuard::check(&raw_prompt, &cmd_action, &resolved.entities) {
+                    if args.verbose {
+                        ui::print_diagnostic_trace(&ui::DiagnosticContext {
+                            user_input: &raw_prompt,
+                            entities: &resolved.entities,
+                            model: &args.model,
+                            host: &args.host,
+                            temperature,
+                            raw_json: &raw_json,
+                            action_name: "clarify",
+                            validated_params: None,
+                            target: None,
+                        });
+                    }
+                    let questions: Vec<String> = issues.iter().map(|i| i.question.clone()).collect();
+                    ui::print_clarify(&questions.join("\n  "));
+
+                    // Interactive clarification: allow user to provide missing information in-terminal
+                    let mut all_resolved = true;
+                    for issue in &issues {
+                        let prompt_label = format!("Enter value for '{}' (or press Enter to cancel):", issue.parameter);
+                        if let Some(user_input) = ui::prompt_clarification_input(&prompt_label) {
+                            let resolved_val = entity::parse_and_resolve_entities(&user_input).processed_prompt;
+                            cmd_action.parameters.insert(issue.parameter.clone(), ir::SemanticValue::String(resolved_val));
+                        } else {
+                            all_resolved = false;
+                            break;
+                        }
+                    }
+
+                    if !all_resolved {
+                        return;
+                    }
+
+                    // Re-check after user input
+                    if let Some(new_issues) = PlaceholderGuard::check(&raw_prompt, &cmd_action, &resolved.entities) {
+                        let new_questions: Vec<String> = new_issues.iter().map(|i| i.question.clone()).collect();
+                        ui::print_clarify(&new_questions.join("\n  "));
+                        return;
+                    }
+                }
+
                 let spec = match registry.get(cmd_action.command) {
                     Some(s) => s,
                     None => {
