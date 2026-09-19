@@ -21,7 +21,7 @@
 - [Rust & Cargo](https://rustup.rs/) (edition 2021+)
 - [Ollama](https://ollama.com/) running locally:
   ```bash
-  ollama run qwen2.5-coder:1.5b
+  ollama run qwen2.5-coder:7b
   ```
 
 ---
@@ -50,7 +50,7 @@ Options:
   -q, --question <QUERY>  Ask a question about bash commands, flags, or shell concepts
   -d, --detailed          Request a detailed answer directly in question mode (-q)
   -x, --execute           Force execution of write/mutating commands without asking for confirmation
-  -m, --model <MODEL>     Ollama model name [default: qwen2.5-coder:1.5b]
+  -m, --model <MODEL>     Ollama model name [default: qwen2.5-coder:7b]
       --host <HOST>       Ollama host base URL [default: http://127.0.0.1:11434]
   -h, --help              Print help
   -V, --version           Print version

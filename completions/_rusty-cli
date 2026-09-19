@@ -1,0 +1,63 @@
+#compdef rusty-cli
+
+_rusty-cli_prompt() {
+    local curcontext="$curcontext" state line
+    typeset -A opt_args
+
+    local cur="$words[CURRENT]"
+
+    # If the user is typing inside an unclosed @path{...
+    if [[ "$cur" == *'@path{'* && "$cur" != *'@path{'*'}'* ]]; then
+        local prefix="${cur##*@path\{}"
+        local pre="${cur%@path\{*}@path{"
+        
+        # Complete filesystem paths
+        compset -P "*@path\{"
+        _files -W . -S '}' -r ' '
+        return
+    elif [[ "$cur" == *'@'* ]]; then
+        # Complete entity tags
+        local -a tags
+        tags=('@path{' '@url{')
+        _describe 'entity tag' tags -S ''
+        return
+    fi
+
+    _default
+}
+
+_rusty-cli() {
+    typeset -A opt_args
+    typeset -a _arguments_options
+    local ret=1
+
+    _arguments_options=(-s -S -C)
+
+    _arguments "${_arguments_options[@]}" : \
+'(-q --question -i --interactive)-c+[Natural language prompt to translate into a bash command]:PROMPT:_rusty-cli_prompt' \
+'(-q --question -i --interactive)--command=[Natural language prompt to translate into a bash command]:PROMPT:_rusty-cli_prompt' \
+'(-c --command -i --interactive)-q+[Ask a question about bash commands, flags, or shell concepts]:QUERY:_default' \
+'(-c --command -i --interactive)--question=[Ask a question about bash commands, flags, or shell concepts]:QUERY:_default' \
+'-m+[Ollama model name]:MODEL:_default' \
+'--model=[Ollama model name]:MODEL:_default' \
+'--host=[Ollama host base URL]:HOST:_default' \
+'--temperature=[Explicit inference temperature override]:TEMPERATURE:_default' \
+'--completions=[Generate shell completion script to stdout]:SHELL:(bash elvish fish powershell zsh)' \
+'-d[Request a detailed answer directly in question mode (-q)]' \
+'--detailed[Request a detailed answer directly in question mode (-q)]' \
+'-x[Force execution of write/mutating commands without asking for confirmation]' \
+'--execute[Force execution of write/mutating commands without asking for confirmation]' \
+'-v[Enable verbose diagnostic trace logging]' \
+'--verbose[Enable verbose diagnostic trace logging]' \
+'-i[Launch interactive shell session with tab completion for @path{} and file paths]' \
+'--interactive[Launch interactive shell session with tab completion for @path{} and file paths]' \
+'--install-completions[Automatically install shell completion for current shell]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'*::PROMPT:_rusty-cli_prompt' \
+&& ret=0
+}
+
+_rusty-cli "$@"

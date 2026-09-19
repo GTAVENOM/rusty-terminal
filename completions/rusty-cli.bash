@@ -1,0 +1,37 @@
+_rusty_cli() {
+    local cur prev words cword
+    _init_completion || return
+
+    if [[ "$cur" == *"@path{"* && "$cur" != *"@path{"*"}"* ]]; then
+        local path_prefix="${cur##*@path\{}"
+        local pre="${cur%@path\{*}@path{"
+        local files=( $(compgen -f -- "$path_prefix") )
+        COMPREPLY=( "${files[@]/#/$pre}" )
+        return 0
+    elif [[ "$cur" == *"@"* ]]; then
+        COMPREPLY=( $(compgen -W "@path{ @url{" -- "$cur") )
+        return 0
+    fi
+
+    case "$prev" in
+        -c|--command)
+            return 0
+            ;;
+        -q|--question)
+            return 0
+            ;;
+        -m|--model)
+            COMPREPLY=( $(compgen -W "qwen2.5-coder:7b qwen2.5-coder:1.5b llama3.2" -- "$cur") )
+            return 0
+            ;;
+        --completions)
+            COMPREPLY=( $(compgen -W "bash zsh fish powershell elvish" -- "$cur") )
+            return 0
+            ;;
+    esac
+
+    COMPREPLY=( $(compgen -W "-c --command -q --question -d --detailed -x --execute -m --model --host --temperature -v --verbose -i --interactive --completions -h --help -V --version" -- "$cur") )
+    return 0
+}
+
+complete -F _rusty_cli rusty-cli

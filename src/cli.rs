@@ -25,7 +25,7 @@ pub struct Cli {
     pub execute: bool,
 
     /// Ollama model name
-    #[arg(short = 'm', long = "model", default_value = "qwen2.5-coder:1.5b")]
+    #[arg(short = 'm', long = "model", default_value = "qwen2.5-coder:7b")]
     pub model: String,
 
     /// Ollama host base URL
@@ -39,4 +39,20 @@ pub struct Cli {
     /// Enable verbose diagnostic trace logging (shows full transformation pipeline)
     #[arg(short = 'v', long = "verbose", default_value_t = false)]
     pub verbose: bool,
+
+    /// Launch interactive shell session with tab completion for @path{} and file paths
+    #[arg(short = 'i', long = "interactive", default_value_t = false)]
+    pub interactive: bool,
+
+    /// Generate shell completion script to stdout (bash, zsh, fish, powershell, elvish)
+    #[arg(long = "completions", value_name = "SHELL")]
+    pub completions: Option<clap_complete::Shell>,
+
+    /// Automatically install shell completion for current shell (zsh or bash)
+    #[arg(long = "install-completions", default_value_t = false)]
+    pub install_completions: bool,
+
+    /// Natural language prompt passed as positional arguments
+    #[arg(value_name = "PROMPT")]
+    pub prompt_args: Vec<String>,
 }

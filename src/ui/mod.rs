@@ -1,3 +1,5 @@
+pub mod completion;
+
 use crate::ir::value::SemanticValue;
 use crate::ir::CommandAction;
 use crate::registry::capability::CapabilitySet;
@@ -86,15 +88,44 @@ pub fn print_clarify(question: &str) {
     println!();
 }
 
-pub fn prompt_clarification_input(prompt_label: &str) -> Option<String> {
-    use std::io::{self, Write};
-    print!("{} ", prompt_label.bright_cyan().bold());
-    io::stdout().flush().ok();
+pub fn create_editor(
+    is_parameter_mode: bool,
+) -> Result<rustyline::Editor<completion::RustyHelper, rustyline::history::DefaultHistory>, rustyline::error::ReadlineError> {
+    let config = rustyline::Config::builder()
+        .completion_type(rustyline::CompletionType::List)
+        .build();
+    let mut rl = rustyline::Editor::with_config(config)?;
+    rl.set_helper(Some(completion::RustyHelper::new(is_parameter_mode)));
+    Ok(rl)
+}
 
-    let mut input = String::new();
-    match io::stdin().read_line(&mut input) {
-        Ok(n) if n > 0 => {
-            let trimmed = input.trim().to_string();
+pub fn prompt_clarification_input(prompt_label: &str) -> Option<String> {
+    let mut rl = match create_editor(true) {
+        Ok(editor) => editor,
+        Err(_) => {
+            use std::io::{self, Write};
+            print!("{} ", prompt_label.bright_cyan().bold());
+            io::stdout().flush().ok();
+
+            let mut input = String::new();
+            match io::stdin().read_line(&mut input) {
+                Ok(n) if n > 0 => {
+                    let trimmed = input.trim().to_string();
+                    if trimmed.is_empty() {
+                        return None;
+                    } else {
+                        return Some(trimmed);
+                    }
+                }
+                _ => return None,
+            }
+        }
+    };
+
+    let prompt = format!("{} ", prompt_label.bright_cyan().bold());
+    match rl.readline(&prompt) {
+        Ok(line) => {
+            let trimmed = line.trim().to_string();
             if trimmed.is_empty() {
                 None
             } else {
