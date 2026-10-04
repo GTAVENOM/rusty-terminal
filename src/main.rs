@@ -10,7 +10,9 @@ mod validation;
 use clap::Parser;
 use cli::Cli;
 use colored::*;
-use executor::{execute_target, prompt_confirmation, PolicyEngine};
+use executor::{
+    execute_target, prompt_confirmation, prompt_passcode_authentication, PolicyEngine, RiskLevel,
+};
 use ir::ActionIR;
 use ollama::{InferenceConfig, OllamaClient};
 use registry::CommandRegistry;
@@ -36,6 +38,12 @@ async fn main() {
                 clap_complete::generate(other, &mut cmd, "rusty-cli", &mut std::io::stdout());
             }
         }
+        return;
+    }
+
+    // 0a. System-wide Installation (--install)
+    if args.install {
+        install_system_wide();
         return;
     }
 
@@ -357,31 +365,78 @@ async fn process_command_prompt(
                 });
             }
 
+            let capabilities = spec.dynamic_capabilities(&validated_params);
+
             // Display structured Action Card
             ui::print_action_card(
                 &cmd_action,
-                &spec.capabilities(),
+                &capabilities,
                 &validated_params,
                 &target,
             );
 
-            // Pipeline: Policy check (check if capability requires confirmation)
-            if PolicyEngine::requires_confirmation(&spec.capabilities(), args.execute) {
-                match prompt_confirmation() {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        println!("{}", "Execution skipped.".yellow());
-                        return;
+            // Pipeline: Policy check (capabilities + path sensitivity)
+            let policy_decision = PolicyEngine::evaluate(
+                &capabilities,
+                &validated_params,
+                args.execute,
+            );
+
+            match policy_decision.risk_level {
+                RiskLevel::Safe => {
+                    // Safe operations (e.g. read-only local search) execute directly
+                }
+                RiskLevel::StandardMutation => {
+                    // Standard mutating operations (e.g. mkdir, copy) require [y/N] confirmation
+                    if !args.execute {
+                        match prompt_confirmation() {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                println!("{}", "Execution skipped.".yellow());
+                                return;
+                            }
+                            Err(e) => {
+                                ui::print_error(&format!("Confirmation input error: {:#}", e));
+                                return;
+                            }
+                        }
                     }
-                    Err(e) => {
-                        ui::print_error(&format!("Confirmation input error: {:#}", e));
-                        return;
+                }
+                RiskLevel::HighRisk => {
+                    // High risk operations (root '/', system paths, destructive commands)
+                    // require explicit passcode verification (like sudo).
+                    // In non-interactive headless mode (e.g. CI runner), allow --execute to bypass.
+                    let bypass_headless = args.execute && !std::io::stdin().is_terminal();
+                    if !bypass_headless {
+                        let banner = policy_decision
+                            .format_security_banner()
+                            .unwrap_or_else(|| "High-risk operation detected.".to_string());
+
+                        match prompt_passcode_authentication(&banner) {
+                            Ok(true) => {
+                                println!(
+                                    "{}",
+                                    "✓ Passcode verified. Proceeding with execution...".green().bold()
+                                );
+                            }
+                            Ok(false) => {
+                                println!(
+                                    "{}",
+                                    "✗ Authentication failed or cancelled. Execution aborted.".red().bold()
+                                );
+                                return;
+                            }
+                            Err(e) => {
+                                ui::print_error(&format!("Authentication error: {:#}", e));
+                                return;
+                            }
+                        }
                     }
                 }
             }
 
             // Pipeline: Execute Target (direct process or builtin)
-            if let Err(e) = execute_target(&target) {
+            if let Err(e) = execute_target(&target, args.no_pager) {
                 ui::print_error(&format!("Execution failed: {:#}", e));
             }
         }
@@ -446,4 +501,102 @@ fn install_completions() {
         println!("{}", "Unsupported shell for automatic installation.".yellow());
         println!("Generate scripts with: rusty-cli --completions <SHELL>");
     }
+}
+
+/// Compiles the latest release binary and installs it system-wide to ~/.cargo/bin (or ~/.local/bin) along with shell completions.
+fn install_system_wide() {
+    println!("{}", "=========================================================".cyan().bold());
+    println!("{}", "        Rusty Terminal — System-wide Installer           ".cyan().bold());
+    println!("{}", "=========================================================".cyan().bold());
+    println!();
+
+    let home_dir = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let cargo_bin = format!("{}/.cargo/bin", home_dir.trim_end_matches('/'));
+    let local_bin = format!("{}/.local/bin", home_dir.trim_end_matches('/'));
+
+    let target_dir = if std::path::Path::new(&cargo_bin).exists() {
+        cargo_bin
+    } else if std::path::Path::new(&local_bin).exists() {
+        local_bin
+    } else {
+        std::fs::create_dir_all(&cargo_bin).ok();
+        cargo_bin
+    };
+
+    let target_bin = format!("{}/rusty-cli", target_dir);
+
+    // 1. Build release binary if cargo is available
+    println!("{}", "🔨 Compiling latest release binary...".dimmed());
+    let build_status = std::process::Command::new("cargo")
+        .args(["build", "--release"])
+        .status();
+
+    let binary_source = match build_status {
+        Ok(status) if status.success() => {
+            println!("{} Release build finished successfully.", "✓".green().bold());
+            let release_path = std::path::PathBuf::from("target/release/rusty-cli");
+            if release_path.exists() {
+                Some(release_path)
+            } else if let Ok(current_exe) = std::env::current_exe() {
+                Some(current_exe)
+            } else {
+                None
+            }
+        }
+        _ => {
+            if let Ok(current_exe) = std::env::current_exe() {
+                println!("{}", "Notice: Using current executable for installation.".yellow());
+                Some(current_exe)
+            } else {
+                None
+            }
+        }
+    };
+
+    let Some(source_path) = binary_source else {
+        ui::print_error("Failed to locate or compile rusty-cli binary for installation.");
+        return;
+    };
+
+    // 2. Copy binary to target directory
+    println!("{}", format!("📦 Installing binary to {}...", target_bin).dimmed());
+    if let Err(e) = std::fs::copy(&source_path, &target_bin) {
+        ui::print_error(&format!("Failed to copy binary to '{}': {}", target_bin, e));
+        return;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(metadata) = std::fs::metadata(&target_bin) {
+            let mut perms = metadata.permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&target_bin, perms).ok();
+        }
+    }
+
+    println!("{} Installed binary to {}", "✓".green().bold(), target_bin.cyan().bold());
+    println!();
+
+    // 3. Automatically install shell completions as well!
+    println!("{}", "🐚 Installing shell tab completions...".dimmed());
+    install_completions();
+
+    // 4. Check if target_dir is in PATH
+    let path_var = std::env::var("PATH").unwrap_or_default();
+    let in_path = path_var.split(':').any(|p| p == target_dir);
+
+    println!();
+    println!("{}", "=========================================================".cyan().bold());
+    println!("{} rusty-cli installed successfully!", "🎉".green().bold());
+    println!("{}", "=========================================================".cyan().bold());
+    if in_path {
+        println!("{} '{}' is in your PATH.", "✓".green().bold(), target_dir.cyan());
+        println!("You can now run '{}' from any directory or terminal session!", "rusty-cli".green().bold());
+    } else {
+        println!("{}", format!("⚠️  Notice: '{}' is not currently in your PATH.", target_dir).yellow().bold());
+        println!("To run 'rusty-cli' from anywhere, add this to your ~/.zshrc or ~/.bashrc:");
+        println!("  {}", format!("export PATH=\"{}:$PATH\"", target_dir).yellow().bold());
+    }
+    println!();
 }

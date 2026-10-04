@@ -28,13 +28,13 @@ impl GrepSpec {
                     "recursive",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(true)),
-                    "Whether to search through all subdirectories recursively. Example: 'search recursively for TODO' -> recursive = true.",
+                    "Whether to search through all subdirectories recursively (-R). Defaults to true for directory searches. Set recursive = true whenever searching within a directory or when recursion is mentioned. Set recursive = false only when searching inside a single specified file.",
                 ),
                 ParameterSpec::optional(
                     "ignore_case",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(false)),
-                    "Whether to ignore uppercase and lowercase distinctions. Example: 'search ignoring capitalization' -> ignore_case = true.",
+                    "Whether to ignore uppercase and lowercase distinctions (-i). Set ignore_case = true whenever the user mentions 'ignoring capitalization', 'case-insensitive', 'case-agnostic', 'ignore case', 'regardless of case', or 'no case'. Otherwise set ignore_case = false. Example: 'search for TODO ignoring capitalization' -> ignore_case = true.",
                 ),
             ],
         }
@@ -109,7 +109,8 @@ impl CommandSpec for GrepSpec {
     fn examples(&self) -> &'static [&'static str] {
         &[
             "\"search recursively for TODO\" -> pattern = \"TODO\", recursive = true",
-            "\"search ignoring capitalization for error in log\" -> pattern = \"error\", path = \"log\", ignore_case = true",
+            "\"search for TODO in this directory ignoring capitalization\" -> pattern = \"TODO\", path = \".\", ignore_case = true",
+            "\"case-insensitive search for error in log\" -> pattern = \"error\", path = \"log\", ignore_case = true",
             "\"find lines containing fn main in src\" -> pattern = \"fn main\", path = \"src\"",
         ]
     }

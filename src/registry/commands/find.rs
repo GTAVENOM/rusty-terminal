@@ -17,7 +17,7 @@ impl FindSpec {
                     "name",
                     ParameterType::String,
                     None,
-                    "Filename or extension pattern to match. Example: '*.py' for Python files, '*.rs' for Rust files, '*.log'.",
+                    "Filename or extension pattern to match. Set ONLY when the user explicitly requests a filename, wildcard pattern, or file extension (e.g. '*.py' for Python files, '*.rs' for Rust files). Leave omitted if the user asks for generic files without an extension.",
                 ),
                 ParameterSpec::optional(
                     "path",
@@ -29,7 +29,7 @@ impl FindSpec {
                     "max_depth",
                     ParameterType::Integer,
                     None,
-                    "Maximum directory depth to search. Example: 'at most 2 directories deep' -> max_depth = 2.",
+                    "Maximum directory traversal depth. Set max_depth whenever user specifies depth constraints, such as 'at most N directories deep', 'at most N levels deep', 'max depth N', 'N levels down', or 'subdirectories only'. Example: 'at most 2 directories deep' -> max_depth = 2.",
                 ),
                 ParameterSpec::optional(
                     "file_type",
@@ -98,7 +98,7 @@ impl CommandSpec for FindSpec {
     }
 
     fn description(&self) -> &'static str {
-        "Searches for filesystem entries (files and directories) based on filename pattern, file type, path, and directory depth. Does NOT search inside file contents."
+        "Searches for filesystem entries (files and directories) by name, extension, path, and directory depth. Use this for finding FILES or FOLDERS by name. Do NOT use find for searching text inside files; use 'grep' for file contents."
     }
 
     fn capabilities(&self) -> CapabilitySet {
@@ -117,7 +117,7 @@ impl CommandSpec for FindSpec {
         &[
             "\"find Python files\" -> name = \"*.py\"",
             "\"find directories named node_modules\" -> file_type = \"directory\", name = \"node_modules\"",
-            "\"find files at most 2 levels deep\" -> max_depth = 2",
+            "\"find files at most 2 directories deep under this directory\" -> path = \".\", max_depth = 2",
             "\"find all rust files in src\" -> path = \"src\", name = \"*.rs\"",
         ]
     }

@@ -1,15 +1,27 @@
+pub mod cat;
 pub mod change_dir;
+pub mod chmod;
 pub mod copy;
 pub mod find;
+pub mod git;
 pub mod grep;
 pub mod list;
 pub mod mkdir;
 pub mod move_cmd;
+pub mod pwd;
+pub mod remove;
+pub mod touch;
 
+pub use cat::CatSpec;
 pub use change_dir::ChangeDirSpec;
+pub use chmod::ChmodSpec;
 pub use copy::CopySpec;
 pub use find::FindSpec;
+pub use git::GitSpec;
 pub use grep::GrepSpec;
 pub use list::ListSpec;
 pub use mkdir::MkdirSpec;
 pub use move_cmd::MoveSpec;
+pub use pwd::PwdSpec;
+pub use remove::RemoveSpec;
+pub use touch::TouchSpec;

@@ -54,6 +54,9 @@ pub trait CommandSpec: Send + Sync {
     fn command(&self) -> SupportedCommand;
     fn description(&self) -> &'static str;
     fn capabilities(&self) -> CapabilitySet;
+    fn dynamic_capabilities(&self, _params: &HashMap<String, SemanticValue>) -> CapabilitySet {
+        self.capabilities()
+    }
     fn parameters(&self) -> &[ParameterSpec];
     fn builder(&self) -> Box<dyn CommandBuilder>;
     fn examples(&self) -> &'static [&'static str];

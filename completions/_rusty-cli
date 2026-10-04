@@ -48,7 +48,9 @@ _rusty-cli() {
 '--verbose[Enable verbose diagnostic trace logging]' \
 '-i[Launch interactive shell session with tab completion for @path{} and file paths]' \
 '--interactive[Launch interactive shell session with tab completion for @path{} and file paths]' \
+'--no-pager[Disable automatic terminal pagination for long command output]' \
 '--install-completions[Automatically install shell completion for current shell]' \
+'--install[Compile and install the latest rusty-cli binary and shell completions system-wide]' \
 '-h[Print help]' \
 '--help[Print help]' \
 '-V[Print version]' \

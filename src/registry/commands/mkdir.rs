@@ -22,7 +22,7 @@ impl MkdirSpec {
                     "parents",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(false)),
-                    "Whether to create intermediate parent directories as needed without error. Example: 'create nested directories a/b/c' -> parents = true.",
+                    "Whether to create intermediate parent directories as needed without error (mkdir -p). Set parents = true whenever creating nested paths, multi-level paths, or when the user mentions 'including directories in between', 'intermediate folders', 'nested', or 'parents'. Otherwise set parents = false. Example: 'make a/b/c including directories in between' -> parents = true.",
                 ),
             ],
         }
@@ -84,6 +84,7 @@ impl CommandSpec for MkdirSpec {
         &[
             "\"make a folder named hello world\" -> path = \"hello world\", parents = false",
             "\"create nested directories a/b/c\" -> path = \"a/b/c\", parents = true",
+            "\"make ~/Projects/a/b/c exist including directories in between\" -> path = \"~/Projects/a/b/c\", parents = true",
         ]
     }
 }

@@ -216,6 +216,111 @@ impl PlaceholderGuard {
                 }
             }
 
+            SupportedCommand::Remove => {
+                // Check minimal keyword prompts like "rm", "delete", "remove"
+                if trimmed_prompt == "rm"
+                    || trimmed_prompt == "delete"
+                    || trimmed_prompt == "remove"
+                    || trimmed_prompt == "delete file"
+                    || trimmed_prompt == "delete folder"
+                    || trimmed_prompt == "remove file"
+                    || trimmed_prompt == "remove folder"
+                {
+                    issues.push(PlaceholderIssue {
+                        parameter: "path".to_string(),
+                        found_value: String::new(),
+                        question: "Please specify the file or directory path you want to delete.".to_string(),
+                    });
+                    return Some(issues);
+                }
+
+                // Check vague targets like "delete the unnecessary files", "delete it", "remove this"
+                if let Some(path_val) = action.parameters.get("path") {
+                    if let Some(path_str) = path_val.as_str() {
+                        let is_vague = is_placeholder_source(path_str)
+                            || path_str.contains("unnecessary")
+                            || path_str.contains("important")
+                            || trimmed_prompt.contains("unnecessary files");
+                        if !is_explicit_entity(path_str, entities) && is_vague {
+                            issues.push(PlaceholderIssue {
+                                parameter: "path".to_string(),
+                                found_value: path_str.to_string(),
+                                question: format!(
+                                    "Which file or directory would you like to delete? ('{}' is ambiguous).",
+                                    path_str
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+
+            SupportedCommand::Cat => {
+                if trimmed_prompt == "cat" || trimmed_prompt == "view" || trimmed_prompt == "display" {
+                    issues.push(PlaceholderIssue {
+                        parameter: "path".to_string(),
+                        found_value: String::new(),
+                        question: "Please specify the file path you want to view.".to_string(),
+                    });
+                    return Some(issues);
+                }
+                if let Some(path_val) = action.parameters.get("path") {
+                    if let Some(path_str) = path_val.as_str() {
+                        if !is_explicit_entity(path_str, entities) && is_placeholder_source(path_str) {
+                            issues.push(PlaceholderIssue {
+                                parameter: "path".to_string(),
+                                found_value: path_str.to_string(),
+                                question: format!("Which file would you like to view? ('{}' is ambiguous).", path_str),
+                            });
+                        }
+                    }
+                }
+            }
+
+            SupportedCommand::Touch => {
+                if trimmed_prompt == "touch" || trimmed_prompt == "create file" {
+                    issues.push(PlaceholderIssue {
+                        parameter: "path".to_string(),
+                        found_value: String::new(),
+                        question: "Please specify the file path you want to create.".to_string(),
+                    });
+                    return Some(issues);
+                }
+                if let Some(path_val) = action.parameters.get("path") {
+                    if let Some(path_str) = path_val.as_str() {
+                        if !is_explicit_entity(path_str, entities) && is_placeholder_source(path_str) {
+                            issues.push(PlaceholderIssue {
+                                parameter: "path".to_string(),
+                                found_value: path_str.to_string(),
+                                question: format!("Which file would you like to create? ('{}' is ambiguous).", path_str),
+                            });
+                        }
+                    }
+                }
+            }
+
+            SupportedCommand::Chmod => {
+                if trimmed_prompt == "chmod" {
+                    issues.push(PlaceholderIssue {
+                        parameter: "path".to_string(),
+                        found_value: String::new(),
+                        question: "Please specify the file or directory path to change permissions for.".to_string(),
+                    });
+                    return Some(issues);
+                }
+                if let Some(path_val) = action.parameters.get("path") {
+                    if let Some(path_str) = path_val.as_str() {
+                        if !is_explicit_entity(path_str, entities) && is_placeholder_source(path_str) {
+                            issues.push(PlaceholderIssue {
+                                parameter: "path".to_string(),
+                                found_value: path_str.to_string(),
+                                question: format!("Which file or directory would you like to change permissions for? ('{}' is ambiguous).", path_str),
+                            });
+                        }
+                    }
+                }
+            }
+
             _ => {}
         }
 
@@ -540,6 +645,52 @@ mod tests {
         ];
 
         let issues = PlaceholderGuard::check("move @path{it} to backup", &action, &entities);
+        assert!(issues.is_none());
+    }
+
+    #[test]
+    fn test_detects_delete_unnecessary_files() {
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), SemanticValue::String("unnecessary_files".to_string()));
+
+        let action = CommandAction::new(SupportedCommand::Remove, params);
+        let entities = vec![];
+
+        let issues = PlaceholderGuard::check("delete the unnecessary files", &action, &entities).unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].parameter, "path");
+        assert!(issues[0].question.contains("ambiguous"));
+    }
+
+    #[test]
+    fn test_detects_minimal_delete_prompt() {
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), SemanticValue::String("foo".to_string()));
+
+        let action = CommandAction::new(SupportedCommand::Remove, params);
+        let entities = vec![];
+
+        let issues = PlaceholderGuard::check("delete", &action, &entities).unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].parameter, "path");
+    }
+
+    #[test]
+    fn test_allows_delete_with_explicit_entity() {
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), SemanticValue::String("build".to_string()));
+        params.insert("recursive".to_string(), SemanticValue::Boolean(true));
+
+        let action = CommandAction::new(SupportedCommand::Remove, params);
+        let entities = vec![
+            Entity {
+                kind: EntityKind::Path,
+                raw_value: "build".to_string(),
+                resolved_value: "build".to_string(),
+            },
+        ];
+
+        let issues = PlaceholderGuard::check("delete @path{build} recursively", &action, &entities);
         assert!(issues.is_none());
     }
 }

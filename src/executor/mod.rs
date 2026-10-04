@@ -1,15 +1,19 @@
+pub mod pager;
 pub mod policy;
 
-pub use policy::PolicyEngine;
+#[allow(unused_imports)]
+pub use pager::Pager;
+#[allow(unused_imports)]
+pub use policy::{PolicyDecision, PolicyEngine, PolicyReason, RiskLevel};
 
 use crate::registry::spec::{BuiltinAction, ExecutionTarget};
 use anyhow::{Context, Result};
 use colored::*;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::Command;
 
-pub fn execute_target(target: &ExecutionTarget) -> Result<()> {
+pub fn execute_target(target: &ExecutionTarget, no_pager: bool) -> Result<()> {
     match target {
         ExecutionTarget::Process { executable, argv } => {
             println!(
@@ -17,13 +21,29 @@ pub fn execute_target(target: &ExecutionTarget) -> Result<()> {
                 format!("--- Executing: {} {} ---", executable, argv.join(" ")).bright_black()
             );
 
-            let status = Command::new(executable)
-                .args(argv)
-                .stdin(std::process::Stdio::inherit())
-                .stdout(std::process::Stdio::inherit())
-                .stderr(std::process::Stdio::inherit())
-                .status()
-                .with_context(|| format!("Failed to execute process '{}'", executable))?;
+            let is_tty = io::stdout().is_terminal();
+            let pager = Pager::new(!no_pager);
+
+            let status = if !no_pager && is_tty {
+                let output = Command::new(executable)
+                    .args(argv)
+                    .stdin(std::process::Stdio::inherit())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::inherit())
+                    .output()
+                    .with_context(|| format!("Failed to execute process '{}'", executable))?;
+
+                pager.display(&output.stdout)?;
+                output.status
+            } else {
+                Command::new(executable)
+                    .args(argv)
+                    .stdin(std::process::Stdio::inherit())
+                    .stdout(std::process::Stdio::inherit())
+                    .stderr(std::process::Stdio::inherit())
+                    .status()
+                    .with_context(|| format!("Failed to execute process '{}'", executable))?
+            };
 
             println!();
             if status.success() {
@@ -72,4 +92,39 @@ pub fn prompt_confirmation() -> Result<bool> {
 
     let trimmed = input.trim().to_lowercase();
     Ok(trimmed == "y" || trimmed == "yes")
+}
+
+pub fn prompt_passcode_authentication(reason_banner: &str) -> Result<bool> {
+    eprintln!();
+    eprintln!("{}", reason_banner);
+    eprintln!(
+        "{}",
+        "🔒 Passcode verification (like sudo) is required to authorize this operation.".bold().yellow()
+    );
+    eprintln!();
+
+    // 1. Invalidate any cached credentials to ensure fresh authentication for this specific high-risk command
+    let _ = Command::new("sudo").arg("-k").status();
+
+    // 2. Run sudo -v inheriting terminal stdio for PAM / Touch ID authentication
+    let status = Command::new("sudo")
+        .arg("-v")
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .status();
+
+    match status {
+        Ok(s) => {
+            println!();
+            Ok(s.success())
+        }
+        Err(e) => {
+            eprintln!();
+            Err(anyhow::anyhow!(
+                "Failed to invoke system 'sudo' utility for passcode verification: {}",
+                e
+            ))
+        }
+    }
 }

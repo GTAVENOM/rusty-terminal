@@ -31,7 +31,7 @@ _rusty_cli() {
             return 0
             ;;
         -m|--model)
-            COMPREPLY=( $(compgen -W "qwen2.5-coder:7b qwen2.5-coder:1.5b llama3.2" -- "$cur") )
+            COMPREPLY=( $(compgen -W "qwen2.5-coder:7b dengcao/Qwen3-14B:Q5_K_M qwen2.5-coder:1.5b llama3.2" -- "$cur") )
             return 0
             ;;
         --completions)
@@ -40,7 +40,7 @@ _rusty_cli() {
             ;;
     esac
 
-    COMPREPLY=( $(compgen -W "-c --command -q --question -d --detailed -x --execute -m --model --host --temperature -v --verbose -i --interactive --completions -h --help -V --version" -- "$cur") )
+    COMPREPLY=( $(compgen -W "-c --command -q --question -d --detailed -x --execute -m --model --host --temperature -v --verbose -i --interactive --no-pager --completions --install-completions --install -h --help -V --version" -- "$cur") )
     return 0
 }
 

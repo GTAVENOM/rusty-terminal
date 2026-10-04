@@ -26,6 +26,12 @@ pub fn resolve_path(path: &str) -> String {
     if trimmed == "this directory" || trimmed == "current directory" || trimmed == "here" || trimmed.is_empty() {
         return ".".to_string();
     }
+    if trimmed == "root" || trimmed == "the root" || trimmed == "root directory" || trimmed == "the root directory" {
+        return "/".to_string();
+    }
+    if trimmed == "/root" && !std::path::Path::new("/root").exists() {
+        return "/".to_string();
+    }
     if trimmed == "~" {
         std::env::var("HOME").unwrap_or_else(|_| "~".to_string())
     } else if let Some(stripped) = trimmed.strip_prefix("~/") {
@@ -205,6 +211,15 @@ mod tests {
         assert_eq!(resolve_path("~"), "/users/mockhome");
         assert_eq!(resolve_path("~/Projects/test"), "/users/mockhome/Projects/test");
         assert_eq!(resolve_path("relative/path"), "relative/path");
+    }
+
+    #[test]
+    fn test_root_path_normalization() {
+        assert_eq!(resolve_path("root"), "/");
+        assert_eq!(resolve_path("the root directory"), "/");
+        if !std::path::Path::new("/root").exists() {
+            assert_eq!(resolve_path("/root"), "/");
+        }
     }
 
     #[test]

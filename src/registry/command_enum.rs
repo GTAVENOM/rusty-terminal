@@ -11,6 +11,12 @@ pub enum SupportedCommand {
     Mkdir,
     ChangeDirectory,
     Grep,
+    Remove,
+    Cat,
+    Touch,
+    Chmod,
+    Pwd,
+    Git,
 }
 
 impl SupportedCommand {
@@ -23,6 +29,12 @@ impl SupportedCommand {
             Self::Mkdir => "mkdir",
             Self::ChangeDirectory => "change_directory",
             Self::Grep => "grep",
+            Self::Remove => "remove",
+            Self::Cat => "cat",
+            Self::Touch => "touch",
+            Self::Chmod => "chmod",
+            Self::Pwd => "pwd",
+            Self::Git => "git",
         }
     }
 
@@ -35,6 +47,12 @@ impl SupportedCommand {
             "mkdir" => Some(Self::Mkdir),
             "change_directory" => Some(Self::ChangeDirectory),
             "grep" => Some(Self::Grep),
+            "remove" | "rm" | "delete" => Some(Self::Remove),
+            "cat" | "view" | "display" | "read" => Some(Self::Cat),
+            "touch" | "create_file" | "new_file" => Some(Self::Touch),
+            "chmod" | "permissions" => Some(Self::Chmod),
+            "pwd" | "current_directory" => Some(Self::Pwd),
+            "git" => Some(Self::Git),
             _ => None,
         }
     }
@@ -49,6 +67,12 @@ impl SupportedCommand {
             Self::Mkdir,
             Self::ChangeDirectory,
             Self::Grep,
+            Self::Remove,
+            Self::Cat,
+            Self::Touch,
+            Self::Chmod,
+            Self::Pwd,
+            Self::Git,
         ]
     }
 }

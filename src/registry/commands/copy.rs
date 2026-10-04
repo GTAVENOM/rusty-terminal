@@ -27,7 +27,7 @@ impl CopySpec {
                     "recursive",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(false)),
-                    "Whether to copy directories and their contents recursively. Example: 'copy folder src to backup' -> recursive = true.",
+                    "Whether to copy directories and their contents recursively (cp -r). Set recursive = true when copying a directory or folder. Set recursive = false when copying a single file.",
                 ),
             ],
         }

@@ -44,6 +44,10 @@ pub struct Cli {
     #[arg(short = 'i', long = "interactive", default_value_t = false)]
     pub interactive: bool,
 
+    /// Disable automatic terminal pagination for long command output
+    #[arg(long = "no-pager", default_value_t = false)]
+    pub no_pager: bool,
+
     /// Generate shell completion script to stdout (bash, zsh, fish, powershell, elvish)
     #[arg(long = "completions", value_name = "SHELL")]
     pub completions: Option<clap_complete::Shell>,
@@ -51,6 +55,10 @@ pub struct Cli {
     /// Automatically install shell completion for current shell (zsh or bash)
     #[arg(long = "install-completions", default_value_t = false)]
     pub install_completions: bool,
+
+    /// Compile and install the latest rusty-cli binary and shell completions system-wide
+    #[arg(long = "install", default_value_t = false)]
+    pub install: bool,
 
     /// Natural language prompt passed as positional arguments
     #[arg(value_name = "PROMPT")]

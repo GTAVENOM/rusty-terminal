@@ -5,6 +5,7 @@ use std::collections::HashSet;
 pub enum Capability {
     FileSystemRead,
     FileSystemWrite,
+    FileSystemDelete,
     EnvironmentStateChange,
     ProcessExecution,
     NetworkAccess,
@@ -16,6 +17,7 @@ impl Capability {
         match self {
             Self::FileSystemRead => "file_system_read",
             Self::FileSystemWrite => "file_system_write",
+            Self::FileSystemDelete => "file_system_delete",
             Self::EnvironmentStateChange => "environment_state_change",
             Self::ProcessExecution => "process_execution",
             Self::NetworkAccess => "network_access",
@@ -23,11 +25,17 @@ impl Capability {
         }
     }
 
+    /// Whether this capability is destructive (e.g. file deletion or privileged commands).
+    pub fn is_destructive(&self) -> bool {
+        matches!(self, Self::FileSystemDelete | Self::PrivilegedExecution)
+    }
+
     /// Whether this capability changes external or environment state by default.
     pub fn is_mutating(&self) -> bool {
         matches!(
             self,
             Self::FileSystemWrite
+                | Self::FileSystemDelete
                 | Self::EnvironmentStateChange
                 | Self::PrivilegedExecution
         )

@@ -23,13 +23,13 @@ impl ListSpec {
                     "all",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(false)),
-                    "Whether to show hidden files (files starting with a dot). Example: 'show hidden files' -> all = true.",
+                    "Whether to include hidden files (files and directories starting with a dot '.'). Set all = true whenever the user mentions 'hidden', 'hidden files', 'all files', 'dotfiles', or files matching '.*'. Otherwise set all = false. Example: 'show all hidden files' -> all = true, 'list dotfiles' -> all = true.",
                 ),
                 ParameterSpec::optional(
                     "long",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(true)),
-                    "Whether to show detailed attributes (permissions, size, timestamps). Example: 'show detailed information' -> long = true.",
+                    "Whether to show detailed attributes (permissions, owner, size, timestamps). Defaults to true for standard listings (ls -l or ls -la). Set long = false ONLY if the user explicitly requests a brief, simple, or name-only listing (e.g. 'simple list', 'just names'). Otherwise set long = true. Example: 'simple listing' -> long = false.",
                 ),
             ],
         }
@@ -97,10 +97,11 @@ impl CommandSpec for ListSpec {
 
     fn examples(&self) -> &'static [&'static str] {
         &[
+            "\"list files in src\" -> path = \"src\", all = false, long = true",
             "\"show hidden files\" -> all = true",
-            "\"show detailed information\" -> long = true",
-            "\"list contents of src\" -> path = \"src\"",
-            "\"show all files including hidden in home directory\" -> path = \"~\", all = true",
+            "\"show all hidden files in this directory\" -> path = \".\", all = true, long = true",
+            "\"list dotfiles in home\" -> path = \"~\", all = true",
+            "\"simple list of files\" -> path = \".\", long = false",
         ]
     }
 }

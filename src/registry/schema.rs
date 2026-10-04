@@ -40,7 +40,7 @@ pub fn generate_command_json_schema(specs: &[&dyn CommandSpec]) -> Value {
 
             param_properties.insert(param.name.to_string(), Value::Object(prop));
 
-            if param.required {
+            if param.required || param.param_type == ParameterType::Boolean {
                 required_params.push(Value::String(param.name.to_string()));
             }
         }

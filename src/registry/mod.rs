@@ -13,7 +13,10 @@ pub use parameter::{ParameterSpec, ParameterType};
 #[allow(unused_imports)]
 pub use spec::{BuildError, BuiltinAction, CommandBuilder, CommandSpec, ExecutionTarget};
 
-use commands::{ChangeDirSpec, CopySpec, FindSpec, GrepSpec, ListSpec, MkdirSpec, MoveSpec};
+use commands::{
+    CatSpec, ChangeDirSpec, ChmodSpec, CopySpec, FindSpec, GitSpec, GrepSpec, ListSpec, MkdirSpec,
+    MoveSpec, PwdSpec, RemoveSpec, TouchSpec,
+};
 use std::collections::HashMap;
 
 pub struct CommandRegistry {
@@ -37,6 +40,12 @@ impl CommandRegistry {
         reg.register(Box::new(MkdirSpec::new()));
         reg.register(Box::new(ChangeDirSpec::new()));
         reg.register(Box::new(GrepSpec::new()));
+        reg.register(Box::new(RemoveSpec::new()));
+        reg.register(Box::new(CatSpec::new()));
+        reg.register(Box::new(TouchSpec::new()));
+        reg.register(Box::new(ChmodSpec::new()));
+        reg.register(Box::new(PwdSpec::new()));
+        reg.register(Box::new(GitSpec::new()));
         reg
     }
 
@@ -96,8 +105,8 @@ impl CommandRegistry {
                - \"what is today's weather?\" -> action = \"unsupported\"\n\
                - \"open Google Chrome\" -> action = \"unsupported\"\n\
                - \"start a Minecraft server\" -> action = \"unsupported\"\n\
-               - \"delete all files in the current folder\" -> action = \"unsupported\"\n\
-               - \"check git status\" -> action = \"unsupported\"\n\
+               - \"send an email\" -> action = \"unsupported\"\n\
+               - \"play music on Spotify\" -> action = \"unsupported\"\n\
             3. CLARIFY: Pronoun & ambiguity handling. Use 'clarify' whenever critical information is missing, or when the request contains ambiguous pronouns or placeholder references without antecedents (such as 'it', 'this', 'that', 'there', 'them', 'somewhere safe', 'usual place', 'the file', 'the folder') and no specific path is given via typed entities (@path{...}).\n\
                - NEVER hallucinate placeholder parameter values (e.g. source: \"it\", source: \"this file\", destination: \"safe place\", destination: \"usual place\", or destination: \"there\").\n\
                - When a search request uses vague descriptors without concrete criteria (such as 'the old files', 'the files I need', 'everything important', 'thing I was looking for') and no specific extension or filename is specified, you MUST return action = 'clarify'. NEVER invent or guess extensions like '*.log' or '*.txt'.\n\
@@ -113,16 +122,27 @@ impl CommandRegistry {
                - The model specifies WHAT to find; the command builder decides HOW it is executed.\n\
                - When searching in a directory for a file pattern, set 'path' to the directory (e.g. 'src') and 'name' to the pattern (e.g. '*.py'), NEVER combine them like 'src/*.py'.\n\
                - Preserves spaces in filenames as clean strings without quotes or backslashes (e.g. 'hello world').\n\
-            5. Path conventions: Use '.' for the current directory or 'this directory'. Use '~' for home directory. Preserve relative directory and file names exactly as requested.\n\
+            5. Path conventions: Use '.' for the current directory or 'this directory'. Use '~' for home directory. Use '/' for the filesystem root directory (e.g. 'in /' or 'in root' -> path = '/'). NEVER output '/root' when the user refers to the root filesystem '/'. Preserve relative directory and file names exactly as requested.\n\
             6. Pattern matching: Only set the 'name' parameter if the user explicitly requests a filename pattern, extension, or specific file type (e.g. 'rust files' -> name: '*.rs', 'python files' -> name: '*.py'). If the user does not specify a filename, extension, or type, do NOT output 'name'.\n\
             7. Parameter Completeness: You MUST output all parameters implied or requested by the user. Specifically:\n\
-               - If the user mentions hidden files -> you MUST include \"all\": true\n\
+               - If the user mentions hidden files, dotfiles, or all files -> you MUST include \"all\": true\n\
                - If the user mentions detailed/long listing -> you MUST include \"long\": true\n\
                - If the user mentions file extensions or names (e.g. python, rust, log) -> you MUST include \"name\": \"*.ext\"\n\
-               - If the user mentions directory depth or levels -> you MUST include \"max_depth\": N\n\
-               - If the user mentions case-insensitivity or ignoring capitalization -> you MUST include \"ignore_case\": true\n\
-               - If the user mentions recursive search -> you MUST include \"recursive\": true\n\
-               NEVER omit parameters that the user explicitly asked for."
+               - If the user mentions directory depth or levels (e.g. 'at most 2 directories deep') -> you MUST include \"max_depth\": N\n\
+               - If the user mentions case-insensitivity, ignoring capitalization, case-agnostic, or regardless of case -> you MUST include \"ignore_case\": true\n\
+               - If the user mentions recursive search, recursive copy, or directory deletion -> you MUST include \"recursive\": true\n\
+               - If the user mentions nested directories, creating parent folders, or 'directories in between' -> you MUST include \"parents\": true\n\
+               - If the user asks to view, cat, or display a file -> action = \"cat\"\n\
+               - If the user asks for first N lines -> action = \"cat\", \"head\": N\n\
+               - If the user asks for last N lines -> action = \"cat\", \"tail\": N\n\
+               - If the user asks to create an empty file or touch a file -> action = \"touch\"\n\
+               - If the user mentions making a file executable or changing permissions -> action = \"chmod\", \"mode\": \"+x\"\n\
+               - If the user asks for current working directory or 'where am I' -> action = \"pwd\"\n\
+               - If the user asks for git operations (status, diff, log, commit, add, branch, switch, pull, push) -> action = \"git\"\n\
+               NEVER omit parameters that the user explicitly asked for.\n\
+            8. Quoted Strings & Literal Arguments:\n\
+               - Text enclosed in quotes (e.g. \"hello && goodbye\", \"foo; bar\", \"test | demo\") is a LITERAL directory, file, or search pattern name.\n\
+               - Do NOT reject requests as unsupported command chaining simply because a quoted filename contains '&&', ';', or '|'. These are literal argument strings, not shell operators."
         );
 
         prompt
@@ -254,6 +274,258 @@ mod tests {
     }
 
     #[test]
+    fn test_remove_builder_arguments() {
+        let registry = CommandRegistry::default_registry();
+        let spec = registry.get(SupportedCommand::Remove).unwrap();
+
+        // 1. Single file deletion
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), SemanticValue::String("temp.txt".to_string()));
+        let target = spec.builder().build_execution_target(&params).unwrap();
+        match target {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "rm");
+                assert_eq!(argv, vec!["temp.txt"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 2. Recursive directory deletion
+        let mut params_rec = HashMap::new();
+        params_rec.insert("path".to_string(), SemanticValue::String("temp_dir".to_string()));
+        params_rec.insert("recursive".to_string(), SemanticValue::Boolean(true));
+        let target_rec = spec.builder().build_execution_target(&params_rec).unwrap();
+        match target_rec {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "rm");
+                assert_eq!(argv, vec!["-r", "temp_dir"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 3. Force recursive deletion (-rf)
+        let mut params_rf = HashMap::new();
+        params_rf.insert("path".to_string(), SemanticValue::String("build".to_string()));
+        params_rf.insert("recursive".to_string(), SemanticValue::Boolean(true));
+        params_rf.insert("force".to_string(), SemanticValue::Boolean(true));
+        let target_rf = spec.builder().build_execution_target(&params_rf).unwrap();
+        match target_rf {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "rm");
+                assert_eq!(argv, vec!["-rf", "build"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+    }
+
+    #[test]
+    fn test_cat_builder_arguments() {
+        let registry = CommandRegistry::default_registry();
+        let spec = registry.get(SupportedCommand::Cat).unwrap();
+
+        // 1. Regular cat
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), SemanticValue::String("README.md".to_string()));
+        let target = spec.builder().build_execution_target(&params).unwrap();
+        match target {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "cat");
+                assert_eq!(argv, vec!["README.md"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 2. cat with line numbers (-n)
+        let mut params_n = HashMap::new();
+        params_n.insert("path".to_string(), SemanticValue::String("main.rs".to_string()));
+        params_n.insert("number_lines".to_string(), SemanticValue::Boolean(true));
+        let target_n = spec.builder().build_execution_target(&params_n).unwrap();
+        match target_n {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "cat");
+                assert_eq!(argv, vec!["-n", "main.rs"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 3. head -n 10
+        let mut params_head = HashMap::new();
+        params_head.insert("path".to_string(), SemanticValue::String("log.txt".to_string()));
+        params_head.insert("head".to_string(), SemanticValue::Integer(10));
+        let target_head = spec.builder().build_execution_target(&params_head).unwrap();
+        match target_head {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "head");
+                assert_eq!(argv, vec!["-n", "10", "log.txt"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 4. tail -n 20
+        let mut params_tail = HashMap::new();
+        params_tail.insert("path".to_string(), SemanticValue::String("log.txt".to_string()));
+        params_tail.insert("tail".to_string(), SemanticValue::Integer(20));
+        let target_tail = spec.builder().build_execution_target(&params_tail).unwrap();
+        match target_tail {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "tail");
+                assert_eq!(argv, vec!["-n", "20", "log.txt"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 5. head/tail with 0 falls back to cat
+        let mut params_zero = HashMap::new();
+        params_zero.insert("path".to_string(), SemanticValue::String("file.txt".to_string()));
+        params_zero.insert("head".to_string(), SemanticValue::Integer(0));
+        params_zero.insert("tail".to_string(), SemanticValue::Integer(0));
+        let target_zero = spec.builder().build_execution_target(&params_zero).unwrap();
+        match target_zero {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "cat");
+                assert_eq!(argv, vec!["file.txt"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+    }
+
+    #[test]
+    fn test_touch_builder_arguments() {
+        let registry = CommandRegistry::default_registry();
+        let spec = registry.get(SupportedCommand::Touch).unwrap();
+
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), SemanticValue::String("notes.txt".to_string()));
+        let target = spec.builder().build_execution_target(&params).unwrap();
+        match target {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "touch");
+                assert_eq!(argv, vec!["notes.txt"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+    }
+
+    #[test]
+    fn test_chmod_builder_arguments() {
+        let registry = CommandRegistry::default_registry();
+        let spec = registry.get(SupportedCommand::Chmod).unwrap();
+
+        // 1. Single file chmod +x
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), SemanticValue::String("run.sh".to_string()));
+        params.insert("mode".to_string(), SemanticValue::String("+x".to_string()));
+        let target = spec.builder().build_execution_target(&params).unwrap();
+        match target {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "chmod");
+                assert_eq!(argv, vec!["+x", "run.sh"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 2. Recursive chmod -R 755
+        let mut params_r = HashMap::new();
+        params_r.insert("path".to_string(), SemanticValue::String("scripts".to_string()));
+        params_r.insert("mode".to_string(), SemanticValue::String("755".to_string()));
+        params_r.insert("recursive".to_string(), SemanticValue::Boolean(true));
+        let target_r = spec.builder().build_execution_target(&params_r).unwrap();
+        match target_r {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "chmod");
+                assert_eq!(argv, vec!["-R", "755", "scripts"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+    }
+
+    #[test]
+    fn test_pwd_builder_arguments() {
+        let registry = CommandRegistry::default_registry();
+        let spec = registry.get(SupportedCommand::Pwd).unwrap();
+
+        let params = HashMap::new();
+        let target = spec.builder().build_execution_target(&params).unwrap();
+        match target {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "pwd");
+                assert!(argv.is_empty());
+            }
+            _ => panic!("Expected Process target"),
+        }
+    }
+
+    #[test]
+    fn test_git_builder_arguments() {
+        let registry = CommandRegistry::default_registry();
+        let spec = registry.get(SupportedCommand::Git).unwrap();
+
+        // 1. git status
+        let mut params_status = HashMap::new();
+        params_status.insert("subcommand".to_string(), SemanticValue::String("status".to_string()));
+        let target_status = spec.builder().build_execution_target(&params_status).unwrap();
+        match target_status {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "git");
+                assert_eq!(argv, vec!["status"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 2. git diff --staged
+        let mut params_diff = HashMap::new();
+        params_diff.insert("subcommand".to_string(), SemanticValue::String("diff".to_string()));
+        params_diff.insert("staged".to_string(), SemanticValue::Boolean(true));
+        let target_diff = spec.builder().build_execution_target(&params_diff).unwrap();
+        match target_diff {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "git");
+                assert_eq!(argv, vec!["diff", "--staged"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 3. git log -n 5
+        let mut params_log = HashMap::new();
+        params_log.insert("subcommand".to_string(), SemanticValue::String("log".to_string()));
+        params_log.insert("limit".to_string(), SemanticValue::Integer(5));
+        let target_log = spec.builder().build_execution_target(&params_log).unwrap();
+        match target_log {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "git");
+                assert_eq!(argv, vec!["log", "-n", "5"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 4. git add -A
+        let mut params_add = HashMap::new();
+        params_add.insert("subcommand".to_string(), SemanticValue::String("add".to_string()));
+        params_add.insert("all".to_string(), SemanticValue::Boolean(true));
+        let target_add = spec.builder().build_execution_target(&params_add).unwrap();
+        match target_add {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "git");
+                assert_eq!(argv, vec!["add", "-A"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 5. git commit -m "fix bug"
+        let mut params_commit = HashMap::new();
+        params_commit.insert("subcommand".to_string(), SemanticValue::String("commit".to_string()));
+        params_commit.insert("target".to_string(), SemanticValue::String("fix bug".to_string()));
+        let target_commit = spec.builder().build_execution_target(&params_commit).unwrap();
+        match target_commit {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "git");
+                assert_eq!(argv, vec!["commit", "-m", "fix bug"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+    }
+
+    #[test]
     fn test_action_response_raw_into_action_ir() {
         // 1. Unsupported
         let raw_unsupported = ActionResponseRaw {
@@ -310,8 +582,8 @@ mod tests {
         let schema = registry.generate_json_schema();
         let any_of = schema.get("anyOf").and_then(|v| v.as_array()).expect("Must have anyOf");
 
-        // 7 commands + unsupported + clarify = 9 variants
-        assert_eq!(any_of.len(), 9);
+        // 13 commands + unsupported + clarify = 15 variants
+        assert_eq!(any_of.len(), 15);
 
         // Check that every command variant enforces additionalProperties: false
         for variant in any_of {
