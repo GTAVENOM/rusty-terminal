@@ -31,6 +31,24 @@ impl ListSpec {
                     Some(SemanticValue::Boolean(true)),
                     "Whether to show detailed attributes (permissions, owner, size, timestamps). Defaults to true for standard listings (ls -l or ls -la). Set long = false ONLY if the user explicitly requests a brief, simple, or name-only listing (e.g. 'simple list', 'just names'). Otherwise set long = true. Example: 'simple listing' -> long = false.",
                 ),
+                ParameterSpec::optional(
+                    "sort_by_time",
+                    ParameterType::Boolean,
+                    Some(SemanticValue::Boolean(false)),
+                    "Whether to sort files by modification time (-t, newest first). Set sort_by_time = true if user mentions 'time', 'modified', 'recent', 'date', or 'newest'. Otherwise set sort_by_time = false.",
+                ),
+                ParameterSpec::optional(
+                    "sort_by_size",
+                    ParameterType::Boolean,
+                    Some(SemanticValue::Boolean(false)),
+                    "Whether to sort files by file size (-S, largest first). Set sort_by_size = true if user mentions 'size', 'largest', 'file size', or 'bytes'. Otherwise set sort_by_size = false.",
+                ),
+                ParameterSpec::optional(
+                    "reverse",
+                    ParameterType::Boolean,
+                    Some(SemanticValue::Boolean(false)),
+                    "Whether to reverse the sort order (-r). Set reverse = true if user mentions 'reverse', 'oldest', 'smallest' (when sorted by size), or 'ascending'. Otherwise set reverse = false.",
+                ),
             ],
         }
     }
@@ -58,12 +76,40 @@ impl CommandBuilder for ListBuilder {
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
 
+        let sort_by_time = params
+            .get("sort_by_time")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let sort_by_size = params
+            .get("sort_by_size")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let reverse = params
+            .get("reverse")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let mut flags = String::new();
+        if long {
+            flags.push('l');
+        }
+        if all {
+            flags.push('a');
+        }
+        if sort_by_time {
+            flags.push('t');
+        } else if sort_by_size {
+            flags.push('S');
+        }
+        if reverse {
+            flags.push('r');
+        }
+
         let mut argv = Vec::new();
-        match (long, all) {
-            (true, true) => argv.push("-la".to_string()),
-            (true, false) => argv.push("-l".to_string()),
-            (false, true) => argv.push("-a".to_string()),
-            (false, false) => {}
+        if !flags.is_empty() {
+            argv.push(format!("-{}", flags));
         }
         argv.push(path.to_string());
 
@@ -80,7 +126,7 @@ impl CommandSpec for ListSpec {
     }
 
     fn description(&self) -> &'static str {
-        "Displays files and folders within a directory, with options for hidden items and detailed metadata."
+        "Displays files and folders within a directory, with options for hidden items, detailed metadata, and sorting by modification time or size."
     }
 
     fn capabilities(&self) -> CapabilitySet {
@@ -97,10 +143,11 @@ impl CommandSpec for ListSpec {
 
     fn examples(&self) -> &'static [&'static str] {
         &[
-            "\"list files in src\" -> path = \"src\", all = false, long = true",
+            "\"list files in src\" -> path = \"src\", all = false, long = true, sort_by_time = false, sort_by_size = false, reverse = false",
             "\"show hidden files\" -> all = true",
-            "\"show all hidden files in this directory\" -> path = \".\", all = true, long = true",
-            "\"list dotfiles in home\" -> path = \"~\", all = true",
+            "\"list all files including hidden ones sorted by time\" -> path = \".\", all = true, long = true, sort_by_time = true, sort_by_size = false, reverse = false",
+            "\"list files sorted by size from smallest to largest\" -> path = \".\", all = false, long = true, sort_by_time = false, sort_by_size = true, reverse = true",
+            "\"show oldest files first\" -> sort_by_time = true, reverse = true",
             "\"simple list of files\" -> path = \".\", long = false",
         ]
     }

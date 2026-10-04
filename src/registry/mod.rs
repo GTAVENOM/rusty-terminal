@@ -216,6 +216,62 @@ mod tests {
     }
 
     #[test]
+    fn test_list_builder_arguments() {
+        let registry = CommandRegistry::default_registry();
+        let spec = registry.get(SupportedCommand::List).unwrap();
+
+        // 1. Standard ls -l
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), SemanticValue::String("src".to_string()));
+        let target = spec.builder().build_execution_target(&params).unwrap();
+        match target {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "ls");
+                assert_eq!(argv, vec!["-l", "src"]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 2. ls -la (all files)
+        let mut params_all = HashMap::new();
+        params_all.insert("all".to_string(), SemanticValue::Boolean(true));
+        let target_all = spec.builder().build_execution_target(&params_all).unwrap();
+        match target_all {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "ls");
+                assert_eq!(argv, vec!["-la", "."]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 3. ls -lat (all files sorted by time)
+        let mut params_time = HashMap::new();
+        params_time.insert("all".to_string(), SemanticValue::Boolean(true));
+        params_time.insert("sort_by_time".to_string(), SemanticValue::Boolean(true));
+        let target_time = spec.builder().build_execution_target(&params_time).unwrap();
+        match target_time {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "ls");
+                assert_eq!(argv, vec!["-lat", "."]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+
+        // 4. ls -lSr (sorted by size, reversed)
+        let mut params_size = HashMap::new();
+        params_size.insert("sort_by_size".to_string(), SemanticValue::Boolean(true));
+        params_size.insert("reverse".to_string(), SemanticValue::Boolean(true));
+        let target_size = spec.builder().build_execution_target(&params_size).unwrap();
+        match target_size {
+            ExecutionTarget::Process { executable, argv } => {
+                assert_eq!(executable, "ls");
+                assert_eq!(argv, vec!["-lSr", "."]);
+            }
+            _ => panic!("Expected Process target"),
+        }
+    }
+
+    #[test]
     fn test_copy_builder_arguments() {
         let registry = CommandRegistry::default_registry();
         let spec = registry.get(SupportedCommand::Copy).unwrap();
