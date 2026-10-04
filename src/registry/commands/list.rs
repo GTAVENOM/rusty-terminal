@@ -23,7 +23,7 @@ impl ListSpec {
                     "all",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(false)),
-                    "Whether to include hidden files (files and directories starting with a dot '.'). Set all = true whenever the user mentions 'hidden', 'hidden files', 'all files', 'dotfiles', or files matching '.*'. Otherwise set all = false. Example: 'show all hidden files' -> all = true, 'list dotfiles' -> all = true.",
+                    "Whether to include hidden files (files and directories starting with a dot '.'). Set all = true ONLY when the user mentions 'hidden', 'hidden files', 'dotfiles', or explicitly asks to include hidden files (e.g. 'list all files including hidden ones', 'show hidden'). Do NOT set all = true for general searches like 'find all python files'. Default: false.",
                 ),
                 ParameterSpec::optional(
                     "long",
@@ -35,19 +35,19 @@ impl ListSpec {
                     "sort_by_time",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(false)),
-                    "Whether to sort files by modification time (-t, newest first). Set sort_by_time = true if user mentions 'time', 'modified', 'recent', 'date', or 'newest'. Otherwise set sort_by_time = false.",
+                    "Whether to sort files by modification time (-t, newest first). Set sort_by_time = true if user mentions 'time', 'modified', 'recent', 'date', or 'newest'. Keep reverse = false (newest first) unless user explicitly asks for oldest first.",
                 ),
                 ParameterSpec::optional(
                     "sort_by_size",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(false)),
-                    "Whether to sort files by file size (-S, largest first). Set sort_by_size = true if user mentions 'size', 'largest', 'file size', or 'bytes'. Otherwise set sort_by_size = false.",
+                    "Whether to sort files by file size (-S, largest first). Set sort_by_size = true if user mentions 'size', 'largest', 'file size', or 'bytes'. Keep reverse = false (largest first) unless user explicitly asks for smallest first.",
                 ),
                 ParameterSpec::optional(
                     "reverse",
                     ParameterType::Boolean,
                     Some(SemanticValue::Boolean(false)),
-                    "Whether to reverse the sort order (-r). Set reverse = true if user mentions 'reverse', 'oldest', 'smallest' (when sorted by size), or 'ascending'. Otherwise set reverse = false.",
+                    "Whether to reverse the sort order (-r). Set reverse = true ONLY if the user explicitly asks for 'reverse' or 'oldest first'. For all other requests, reverse MUST be false.",
                 ),
             ],
         }
@@ -126,7 +126,7 @@ impl CommandSpec for ListSpec {
     }
 
     fn description(&self) -> &'static str {
-        "Displays files and folders within a directory, with options for hidden items, detailed metadata, and sorting by modification time or size."
+        "Lists and displays files and folders within a directory (using 'ls'), with options for hidden items (-a), detailed metadata (-l), and sorting by modification time (-t) or size (-S). Use 'list' for general directory listings and when sorting by time/size is requested. Do NOT use 'list' when searching for specific file extensions or patterns (e.g. 'python files', '*.rs'); use 'find' for pattern searches."
     }
 
     fn capabilities(&self) -> CapabilitySet {

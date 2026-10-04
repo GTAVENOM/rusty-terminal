@@ -8,7 +8,7 @@ pub use placeholder::{PlaceholderGuard, PlaceholderIssue};
 use crate::ir::value::SemanticValue;
 use crate::ir::CommandAction;
 use crate::registry::parameter::{ParameterSpec, ParameterType};
-use crate::registry::CommandRegistry;
+use crate::registry::{CommandRegistry, SupportedCommand};
 use std::collections::HashMap;
 
 /// Expands leading `~` or `~/` to HOME, strips accidental leaked shell commands (e.g. 'find ./dir' -> './dir'),
@@ -42,6 +42,53 @@ pub fn resolve_path(path: &str) -> String {
         }
     } else {
         trimmed
+    }
+}
+
+/// Contextual post-LLM refinement:
+/// Corrects common LLM misclassifications and hallucinated boolean flags based on ground-truth user text.
+pub fn normalize_semantic_action(raw_prompt: &str, action: &mut CommandAction) {
+    let lower = raw_prompt.to_lowercase();
+
+    // 1. If LLM picked `find` for a directory sorting request, remap to `list`
+    // (since find cannot sort by time or size, but ls can)
+    if action.command == SupportedCommand::Find {
+        let is_sort_request = lower.contains("sorted by time")
+            || lower.contains("sort by time")
+            || lower.contains("sorted by date")
+            || lower.contains("sort by date")
+            || lower.contains("sorted by size")
+            || lower.contains("sort by size")
+            || lower.contains("newest first")
+            || lower.contains("oldest first");
+
+        if is_sort_request {
+            action.command = SupportedCommand::List;
+            if lower.contains("time") || lower.contains("date") || lower.contains("newest") || lower.contains("oldest") {
+                action.parameters.insert("sort_by_time".to_string(), SemanticValue::Boolean(true));
+            } else if lower.contains("size") {
+                action.parameters.insert("sort_by_size".to_string(), SemanticValue::Boolean(true));
+            }
+            if lower.contains("hidden") || lower.contains("all files") || lower.contains("dotfiles") {
+                action.parameters.insert("all".to_string(), SemanticValue::Boolean(true));
+            }
+        }
+    }
+
+    // 2. Reverse hallucination guard for `list` command:
+    // Models frequently suffer from negation-blindness and set reverse = true for "sorted by time".
+    // Only allow reverse = true if the prompt explicitly contains a reversal keyword.
+    if action.command == SupportedCommand::List {
+        let explicit_reverse = lower.contains("reverse")
+            || lower.contains("reversed")
+            || lower.contains("oldest")
+            || lower.contains("smallest")
+            || lower.contains("ascending")
+            || lower.contains("bottom-up");
+
+        if !explicit_reverse {
+            action.parameters.insert("reverse".to_string(), SemanticValue::Boolean(false));
+        }
     }
 }
 
@@ -242,5 +289,38 @@ mod tests {
 
         let validated = validate_and_process(&registry, &action).unwrap();
         assert_eq!(validated.get("path").unwrap().as_str(), Some("./this directory"));
+    }
+
+    #[test]
+    fn test_normalize_semantic_action_reverses_only_when_explicit() {
+        // User did NOT ask for reverse -> reverse is forced to false
+        let mut params = HashMap::new();
+        params.insert("sort_by_time".to_string(), SemanticValue::Boolean(true));
+        params.insert("reverse".to_string(), SemanticValue::Boolean(true)); // hallucinated true
+        let mut action = CommandAction::new(SupportedCommand::List, params);
+
+        normalize_semantic_action("list all files including hidden ones sorted by time", &mut action);
+        assert_eq!(action.parameters.get("reverse"), Some(&SemanticValue::Boolean(false)));
+
+        // User DID ask for oldest -> reverse is preserved as true
+        let mut params2 = HashMap::new();
+        params2.insert("sort_by_time".to_string(), SemanticValue::Boolean(true));
+        params2.insert("reverse".to_string(), SemanticValue::Boolean(true));
+        let mut action2 = CommandAction::new(SupportedCommand::List, params2);
+
+        normalize_semantic_action("show oldest files first", &mut action2);
+        assert_eq!(action2.parameters.get("reverse"), Some(&SemanticValue::Boolean(true)));
+    }
+
+    #[test]
+    fn test_normalize_semantic_action_remaps_find_to_list_for_sorting() {
+        let params = HashMap::new();
+        let mut action = CommandAction::new(SupportedCommand::Find, params);
+
+        normalize_semantic_action("list all files including hidden ones sorted by time", &mut action);
+        assert_eq!(action.command, SupportedCommand::List);
+        assert_eq!(action.parameters.get("sort_by_time"), Some(&SemanticValue::Boolean(true)));
+        assert_eq!(action.parameters.get("all"), Some(&SemanticValue::Boolean(true)));
+        assert_eq!(action.parameters.get("reverse"), Some(&SemanticValue::Boolean(false)));
     }
 }

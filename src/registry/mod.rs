@@ -123,7 +123,7 @@ impl CommandRegistry {
                - When searching in a directory for a file pattern, set 'path' to the directory (e.g. 'src') and 'name' to the pattern (e.g. '*.py'), NEVER combine them like 'src/*.py'.\n\
                - Preserves spaces in filenames as clean strings without quotes or backslashes (e.g. 'hello world').\n\
             5. Path conventions: Use '.' for the current directory or 'this directory'. Use '~' for home directory. Use '/' for the filesystem root directory (e.g. 'in /' or 'in root' -> path = '/'). NEVER output '/root' when the user refers to the root filesystem '/'. Preserve relative directory and file names exactly as requested.\n\
-            6. Pattern matching: Only set the 'name' parameter if the user explicitly requests a filename pattern, extension, or specific file type (e.g. 'rust files' -> name: '*.rs', 'python files' -> name: '*.py'). If the user does not specify a filename, extension, or type, do NOT output 'name'.\n\
+            6. Pattern matching: Whenever a programming language, file extension, or pattern is mentioned (e.g. 'python files' -> name: '*.py', 'rust files' -> name: '*.rs', 'json files' -> name: '*.json', 'log files' -> name: '*.log'), you MUST output 'name': '*.ext'. Only omit 'name' if the user asks for all files generally without any language, extension, or pattern.\n\
             7. Parameter Completeness: You MUST output all parameters implied or requested by the user. Specifically:\n\
                - If the user mentions hidden files, dotfiles, or all files -> you MUST include \"all\": true\n\
                - If the user mentions detailed/long listing -> you MUST include \"long\": true\n\
@@ -138,6 +138,11 @@ impl CommandRegistry {
                - If the user asks to create an empty file or touch a file -> action = \"touch\"\n\
                - If the user mentions making a file executable or changing permissions -> action = \"chmod\", \"mode\": \"+x\"\n\
                - If the user asks for current working directory or 'where am I' -> action = \"pwd\"\n\
+               - If the user specifies a file extension, filename pattern, or wildcard (e.g. 'python files' -> name: '*.py', 'rust files' -> name: '*.rs', '*.txt files') -> action = \"find\" (NEVER use \"list\" when a file extension or pattern is requested)\n\
+               - If the user asks to list, show, or display files in a directory, or asks for files sorted by time or size -> action = \"list\" (NEVER use \"find\" for listing or sorting a directory)\n\
+               - If the user asks for files sorted by time, date, or modification -> action = \"list\", \"sort_by_time\": true. Keep \"reverse\": false (newest first) unless user explicitly asks for \"oldest first\"\n\
+               - If the user asks for files sorted by size -> action = \"list\", \"sort_by_size\": true. Keep \"reverse\": false (largest first) unless user explicitly asks for \"smallest first\"\n\
+               - NEVER set \"reverse\": true unless the user explicitly requests reverse, reversed, oldest first, or smallest first\n\
                - If the user asks for git operations (status, diff, log, commit, add, branch, switch, pull, push) -> action = \"git\"\n\
                NEVER omit parameters that the user explicitly asked for.\n\
             8. Quoted Strings & Literal Arguments:\n\

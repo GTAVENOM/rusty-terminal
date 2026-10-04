@@ -280,6 +280,9 @@ async fn process_command_prompt(
             ui::print_clarify(&question);
         }
         ActionIR::Execute(mut cmd_action) => {
+            // Contextual post-LLM refinement: fixes LLM negation blindness and command misclassifications
+            validation::normalize_semantic_action(raw_prompt, &mut cmd_action);
+
             // Pre-validation guard: Check for ambiguous placeholder pronouns and ungrounded targets
             if let Some(issues) = PlaceholderGuard::check(raw_prompt, &cmd_action, &resolved.entities) {
                 if args.verbose {

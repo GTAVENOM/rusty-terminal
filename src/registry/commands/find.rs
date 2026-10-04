@@ -17,7 +17,7 @@ impl FindSpec {
                     "name",
                     ParameterType::String,
                     None,
-                    "Filename or extension pattern to match. Set ONLY when the user explicitly requests a filename, wildcard pattern, or file extension (e.g. '*.py' for Python files, '*.rs' for Rust files). Leave omitted if the user asks for generic files without an extension.",
+                    "Filename pattern or wildcard to match (e.g. '*.py' for Python, '*.rs' for Rust, '*.txt' for text, '*.log'). You MUST set 'name' to '*.ext' whenever a language or file extension is mentioned (e.g. 'python files' -> '*.py', 'rust files' -> '*.rs', 'json files' -> '*.json').",
                 ),
                 ParameterSpec::optional(
                     "path",
@@ -98,7 +98,7 @@ impl CommandSpec for FindSpec {
     }
 
     fn description(&self) -> &'static str {
-        "Searches for filesystem entries (files and directories) by name, extension, path, and directory depth. Use this for finding FILES or FOLDERS by name. Do NOT use find for searching text inside files; use 'grep' for file contents."
+        "Searches recursively for files and directories by specific filename pattern, extension, or directory depth. Use 'find' whenever searching for specific file extensions or types (e.g. 'find python files', 'find all *.py files', 'find rust files'). Do NOT use 'find' for general listing of a directory without extensions or when sorting files by time or size (use 'list' instead)."
     }
 
     fn capabilities(&self) -> CapabilitySet {
@@ -115,10 +115,12 @@ impl CommandSpec for FindSpec {
 
     fn examples(&self) -> &'static [&'static str] {
         &[
-            "\"find Python files\" -> name = \"*.py\"",
+            "\"find Python files\" -> name = \"*.py\", path = \".\"",
+            "\"find python files in src\" -> path = \"src\", name = \"*.py\"",
+            "\"find all python files in this directory\" -> path = \".\", name = \"*.py\"",
+            "\"find all rust files in src\" -> path = \"src\", name = \"*.rs\"",
             "\"find directories named node_modules\" -> file_type = \"directory\", name = \"node_modules\"",
             "\"find files at most 2 directories deep under this directory\" -> path = \".\", max_depth = 2",
-            "\"find all rust files in src\" -> path = \"src\", name = \"*.rs\"",
         ]
     }
 }
