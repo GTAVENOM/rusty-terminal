@@ -5,11 +5,21 @@ _rusty_cli() {
     if [[ "$cur" == *"@path{"* && "$cur" != *"@path{"*"}"* ]]; then
         local path_prefix="${cur##*@path\{}"
         local pre="${cur%@path\{*}@path{"
-        local files=( $(compgen -f -- "$path_prefix") )
+        local files=()
+        for f in $(compgen -f -- "$path_prefix"); do
+            if [[ -d "$f" ]]; then
+                files+=( "$f/" )
+            else
+                files+=( "$f}" )
+            fi
+        done
         COMPREPLY=( "${files[@]/#/$pre}" )
         return 0
     elif [[ "$cur" == *"@"* ]]; then
-        COMPREPLY=( $(compgen -W "@path{ @url{" -- "$cur") )
+        local tag_prefix="${cur##*@}"
+        local pre="${cur%@*}@"
+        local tags=( $(compgen -W "path{ url{" -- "$tag_prefix") )
+        COMPREPLY=( "${tags[@]/#/$pre}" )
         return 0
     fi
 

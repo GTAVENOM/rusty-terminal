@@ -1,4 +1,4 @@
-#compdef rusty-cli
+#compdef rusty-cli ./rusty-cli ./target/debug/rusty-cli ./target/release/rusty-cli
 
 _rusty-cli_prompt() {
     local curcontext="$curcontext" state line
@@ -8,17 +8,14 @@ _rusty-cli_prompt() {
 
     # If the user is typing inside an unclosed @path{...
     if [[ "$cur" == *'@path{'* && "$cur" != *'@path{'*'}'* ]]; then
-        local prefix="${cur##*@path\{}"
-        local pre="${cur%@path\{*}@path{"
-        
-        # Complete filesystem paths
-        compset -P "*@path\{"
-        _files -W . -S '}' -r ' '
+        compset -P "*@path{"
+        _files
         return
     elif [[ "$cur" == *'@'* ]]; then
-        # Complete entity tags
+        # Complete entity tags: strip preceding text so completion matches tag suffix
+        compset -P "*@"
         local -a tags
-        tags=('@path{' '@url{')
+        tags=('path{' 'url{')
         _describe 'entity tag' tags -S ''
         return
     fi

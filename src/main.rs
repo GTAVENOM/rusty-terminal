@@ -424,6 +424,7 @@ fn install_completions() {
         println!("{} Installed Zsh completion script to {}", "✓".green().bold(), comp_file.cyan());
         println!();
         println!("{}", "To activate completions in your current shell session, run:".bold());
+        println!("  {}", "rm -f ~/.zcompdump* && compinit".yellow().bold());
         println!("  {}", "source ~/.zshrc".yellow().bold());
         println!();
     } else if shell_path.ends_with("bash") {

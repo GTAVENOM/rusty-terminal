@@ -92,7 +92,7 @@ pub fn create_editor(
     is_parameter_mode: bool,
 ) -> Result<rustyline::Editor<completion::RustyHelper, rustyline::history::DefaultHistory>, rustyline::error::ReadlineError> {
     let config = rustyline::Config::builder()
-        .completion_type(rustyline::CompletionType::List)
+        .completion_type(rustyline::CompletionType::Circular)
         .build();
     let mut rl = rustyline::Editor::with_config(config)?;
     rl.set_helper(Some(completion::RustyHelper::new(is_parameter_mode)));
