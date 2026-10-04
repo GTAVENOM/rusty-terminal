@@ -76,7 +76,7 @@ pub fn generate_command_json_schema(specs: &[&dyn CommandSpec]) -> Value {
             },
             "reason": {
                 "type": "string",
-                "description": "Explanation of why the user's request is not supported. Use this whenever the operation cannot be represented by registered capabilities (e.g. software installation, downloading, git operations, deleting files, system control). Never approximate unsupported actions with other commands."
+                "description": "Explanation of why the user's request is not supported. Use this whenever the operation cannot be represented by registered capabilities (e.g. software installation, web browsing, network downloading, system reboot, playing media). Never approximate unsupported actions with other commands."
             }
         },
         "required": ["action", "reason"],

@@ -98,6 +98,7 @@ impl CommandSpec for RemoveSpec {
     fn examples(&self) -> &'static [&'static str] {
         &[
             "\"delete file foo.txt\" -> path = \"foo.txt\"",
+            "\"delete file test.txt\" -> path = \"test.txt\"",
             "\"remove directory build recursively\" -> path = \"build\", recursive = true",
             "\"delete folder temp and all its contents\" -> path = \"temp\", recursive = true",
             "\"force delete old.log\" -> path = \"old.log\", force = true",

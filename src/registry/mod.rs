@@ -144,6 +144,9 @@ impl CommandRegistry {
                - If the user asks for files sorted by size -> action = \"list\", \"sort_by_size\": true. Keep \"reverse\": false (largest first) unless user explicitly asks for \"smallest first\"\n\
                - NEVER set \"reverse\": true unless the user explicitly requests reverse, reversed, oldest first, or smallest first\n\
                - If the user asks for git operations (status, diff, log, commit, add, branch, switch, pull, push) -> action = \"git\"\n\
+               - If the user asks to delete, remove, trash, or erase a file or directory -> action = \"remove\"\n\
+               - If the user asks to delete a directory or delete recursively -> action = \"remove\", \"recursive\": true\n\
+               - If the user mentions force deleting or deleting without confirmation -> action = \"remove\", \"force\": true\n\
                NEVER omit parameters that the user explicitly asked for.\n\
             8. Quoted Strings & Literal Arguments:\n\
                - Text enclosed in quotes (e.g. \"hello && goodbye\", \"foo; bar\", \"test | demo\") is a LITERAL directory, file, or search pattern name.\n\
