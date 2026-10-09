@@ -44,6 +44,21 @@ impl PlaceholderGuard {
             return Some(issues);
         }
 
+        // Check for compound command conjunctions (e.g. "find ... and copy ...", "find ... and then ...")
+        if trimmed_prompt.contains(" and copy ")
+            || trimmed_prompt.contains(" and move ")
+            || trimmed_prompt.contains(" and delete ")
+            || trimmed_prompt.contains(" and remove ")
+            || trimmed_prompt.contains(" and then ")
+        {
+            issues.push(PlaceholderIssue {
+                parameter: "compound_command".to_string(),
+                found_value: String::new(),
+                question: "Compound multi-step commands are not supported in a single action. Please execute each step separately.".to_string(),
+            });
+            return Some(issues);
+        }
+
         // 2. Action-specific parameter inspection
         match action.command {
             SupportedCommand::Copy | SupportedCommand::Move => {

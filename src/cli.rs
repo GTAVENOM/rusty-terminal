@@ -48,6 +48,10 @@ pub struct Cli {
     #[arg(long = "no-pager", default_value_t = false)]
     pub no_pager: bool,
 
+    /// Preview the semantic action and execution target without running it
+    #[arg(long = "dry-run", default_value_t = false)]
+    pub dry_run: bool,
+
     /// Generate shell completion script to stdout (bash, zsh, fish, powershell, elvish)
     #[arg(long = "completions", value_name = "SHELL")]
     pub completions: Option<clap_complete::Shell>,

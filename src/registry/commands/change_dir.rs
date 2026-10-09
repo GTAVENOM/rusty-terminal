@@ -65,6 +65,7 @@ impl CommandSpec for ChangeDirSpec {
             "\"go to parent directory\" -> path = \"..\"",
             "\"switch to home folder\" -> path = \"~\"",
             "\"navigate into src directory\" -> path = \"src\"",
+            "\"change directory to ~/Projects\" -> path = \"~/Projects\"",
         ]
     }
 }

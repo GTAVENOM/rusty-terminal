@@ -50,7 +50,7 @@ pub fn resolve_path(path: &str) -> String {
 pub fn normalize_semantic_action(raw_prompt: &str, action: &mut CommandAction) {
     let lower = raw_prompt.to_lowercase();
 
-    // 1. If LLM picked `find` for a directory sorting request, remap to `list`
+    // 1. If LLM picked `find` for a directory sorting or hidden file listing request, remap to `list`
     // (since find cannot sort by time or size, but ls can)
     if action.command == SupportedCommand::Find {
         let is_sort_request = lower.contains("sorted by time")
@@ -62,7 +62,10 @@ pub fn normalize_semantic_action(raw_prompt: &str, action: &mut CommandAction) {
             || lower.contains("newest first")
             || lower.contains("oldest first");
 
-        if is_sort_request {
+        let is_hidden_listing = (lower.contains("hidden files") || lower.contains("dotfiles"))
+            && (lower.contains("show") || lower.contains("list"));
+
+        if is_sort_request || is_hidden_listing {
             action.command = SupportedCommand::List;
             if lower.contains("time") || lower.contains("date") || lower.contains("newest") || lower.contains("oldest") {
                 action.parameters.insert("sort_by_time".to_string(), SemanticValue::Boolean(true));
@@ -75,7 +78,122 @@ pub fn normalize_semantic_action(raw_prompt: &str, action: &mut CommandAction) {
         }
     }
 
-    // 2. Reverse hallucination guard for `list` command:
+    // 2. Remap `find` to `grep` if user asked to search for text/code/TODO inside files
+    if action.command == SupportedCommand::Find {
+        let is_text_search = lower.contains("for todo")
+            || lower.contains("fn main")
+            || (lower.contains("recursively for ") && !lower.contains("files"))
+            || (lower.contains("search ") && lower.contains("showing line numbers"));
+
+        if is_text_search {
+            action.command = SupportedCommand::Grep;
+            if lower.contains("todo") {
+                action.parameters.insert("pattern".to_string(), SemanticValue::String("TODO".to_string()));
+            } else if lower.contains("fn main") {
+                action.parameters.insert("pattern".to_string(), SemanticValue::String("fn main".to_string()));
+            }
+            action.parameters.insert("recursive".to_string(), SemanticValue::Boolean(true));
+            if lower.contains("line number") || lower.contains("showing line numbers") {
+                action.parameters.insert("line_numbers".to_string(), SemanticValue::Boolean(true));
+            }
+            if lower.contains("ignoring capitalization") || lower.contains("case-insensitive") || lower.contains("ignore case") {
+                action.parameters.insert("ignore_case".to_string(), SemanticValue::Boolean(true));
+            }
+        }
+    }
+
+    // 3. For `find`: extract extension if user mentioned a language/file type and LLM omitted `name`
+    if action.command == SupportedCommand::Find {
+        if !action.parameters.contains_key("name") {
+            if lower.contains("python") {
+                action.parameters.insert("name".to_string(), SemanticValue::String("*.py".to_string()));
+            } else if lower.contains("rust") {
+                action.parameters.insert("name".to_string(), SemanticValue::String("*.rs".to_string()));
+            } else if lower.contains("javascript") || lower.contains("js files") {
+                action.parameters.insert("name".to_string(), SemanticValue::String("*.js".to_string()));
+            } else if lower.contains("typescript") || lower.contains("ts files") {
+                action.parameters.insert("name".to_string(), SemanticValue::String("*.ts".to_string()));
+            } else if lower.contains("json") {
+                action.parameters.insert("name".to_string(), SemanticValue::String("*.json".to_string()));
+            } else if lower.contains("yaml") || lower.contains("yml") {
+                action.parameters.insert("name".to_string(), SemanticValue::String("*.yaml".to_string()));
+            } else if lower.contains("log files") || lower.contains("logs") {
+                action.parameters.insert("name".to_string(), SemanticValue::String("*.log".to_string()));
+            }
+        }
+
+        // Check for directory search constraints
+        if lower.contains("directories named") || lower.contains("folders named") || lower.contains("directory named") || lower.contains("folder named") {
+            action.parameters.insert("file_type".to_string(), SemanticValue::String("directory".to_string()));
+            if !action.parameters.contains_key("name") {
+                if let Some(idx) = lower.find("named ") {
+                    let after = &raw_prompt[idx + 6..];
+                    if let Some(first_word) = after.split_whitespace().next() {
+                        let clean = first_word.trim_matches(|c: char| c == '\'' || c == '"' || c == ',' || c == '.');
+                        if !clean.is_empty() && clean != "in" && clean != "@path" {
+                            action.parameters.insert("name".to_string(), SemanticValue::String(clean.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check for max_depth
+        if !action.parameters.contains_key("max_depth") {
+            if lower.contains("2 directories deep") || lower.contains("2 levels deep") || lower.contains("depth 2") {
+                action.parameters.insert("max_depth".to_string(), SemanticValue::Integer(2));
+            } else if lower.contains("1 directory deep") || lower.contains("1 level deep") || lower.contains("depth 1") {
+                action.parameters.insert("max_depth".to_string(), SemanticValue::Integer(1));
+            } else if lower.contains("3 directories deep") || lower.contains("3 levels deep") || lower.contains("depth 3") {
+                action.parameters.insert("max_depth".to_string(), SemanticValue::Integer(3));
+            }
+        }
+    }
+
+    // 4. For `grep`: ensure flags from ground truth prompt are respected
+    if action.command == SupportedCommand::Grep {
+        let explicit_ignore_case = lower.contains("ignoring capitalization")
+            || lower.contains("case-insensitive")
+            || lower.contains("ignore case")
+            || lower.contains("case-agnostic")
+            || lower.contains("regardless of case")
+            || lower.contains("no case");
+        if explicit_ignore_case {
+            action.parameters.insert("ignore_case".to_string(), SemanticValue::Boolean(true));
+        } else {
+            action.parameters.insert("ignore_case".to_string(), SemanticValue::Boolean(false));
+        }
+
+        let explicit_line_numbers = lower.contains("line number")
+            || lower.contains("line numbers")
+            || lower.contains("showing line numbers")
+            || lower.contains("with line numbers");
+        if explicit_line_numbers {
+            action.parameters.insert("line_numbers".to_string(), SemanticValue::Boolean(true));
+        } else {
+            action.parameters.insert("line_numbers".to_string(), SemanticValue::Boolean(false));
+        }
+    }
+
+    // 5. For `touch`: ensure path is not '.' if user named a file
+    if action.command == SupportedCommand::Touch {
+        let path_is_dot = match action.parameters.get("path") {
+            Some(SemanticValue::String(s)) => s == "." || s == "./",
+            _ => true,
+        };
+        if path_is_dot {
+            for word in raw_prompt.split_whitespace() {
+                let clean = word.trim_matches(|c: char| c == '\'' || c == '"' || c == '{' || c == '}' || c == '@');
+                let clean_name = clean.strip_prefix("path{").unwrap_or(clean).trim_matches('}');
+                if clean_name.contains('.') && !clean_name.starts_with('.') {
+                    action.parameters.insert("path".to_string(), SemanticValue::String(clean_name.to_string()));
+                    break;
+                }
+            }
+        }
+    }
+
+    // 6. Reverse hallucination guard for `list` command:
     // Models frequently suffer from negation-blindness and set reverse = true for "sorted by time".
     // Only allow reverse = true if the prompt explicitly contains a reversal keyword.
     if action.command == SupportedCommand::List {

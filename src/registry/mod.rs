@@ -125,6 +125,10 @@ impl CommandRegistry {
             5. Path conventions: Use '.' for the current directory or 'this directory'. Use '~' for home directory. Use '/' for the filesystem root directory (e.g. 'in /' or 'in root' -> path = '/'). NEVER output '/root' when the user refers to the root filesystem '/'. Preserve relative directory and file names exactly as requested.\n\
             6. Pattern matching: Whenever a programming language, file extension, or pattern is mentioned (e.g. 'python files' -> name: '*.py', 'rust files' -> name: '*.rs', 'json files' -> name: '*.json', 'log files' -> name: '*.log'), you MUST output 'name': '*.ext'. Only omit 'name' if the user asks for all files generally without any language, extension, or pattern.\n\
             7. Parameter Completeness: You MUST output all parameters implied or requested by the user. Specifically:\n\
+                - If the user asks to change directory, cd, navigate, or switch folders/directories -> action = \"change_directory\", \"path\": target\n\
+                - If the user asks to search for words, text, code, patterns, TODO, or content INSIDE files -> action = \"grep\", \"pattern\": text, \"recursive\": true. NEVER use \"find\" to search for words, text, or code inside files\n\
+                - If the user asks for line numbers or mentions 'showing line numbers' when searching -> action = \"grep\", \"line_numbers\": true\n\
+                - If the user asks to show or list hidden files or dotfiles in a directory -> action = \"list\", \"all\": true\n\
                - If the user mentions hidden files, dotfiles, or all files -> you MUST include \"all\": true\n\
                - If the user mentions detailed/long listing -> you MUST include \"long\": true\n\
                - If the user mentions file extensions or names (e.g. python, rust, log) -> you MUST include \"name\": \"*.ext\"\n\
@@ -309,12 +313,13 @@ mod tests {
         params.insert("path".to_string(), SemanticValue::String("src".to_string()));
         params.insert("recursive".to_string(), SemanticValue::Boolean(true));
         params.insert("ignore_case".to_string(), SemanticValue::Boolean(true));
+        params.insert("line_numbers".to_string(), SemanticValue::Boolean(true));
 
         let target = spec.builder().build_execution_target(&params).unwrap();
         match target {
             ExecutionTarget::Process { executable, argv } => {
                 assert_eq!(executable, "grep");
-                assert_eq!(argv, vec!["-R", "-i", "TODO", "src"]);
+                assert_eq!(argv, vec!["-R", "-i", "-n", "TODO", "src"]);
             }
             _ => panic!("Expected Process target"),
         }

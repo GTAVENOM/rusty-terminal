@@ -116,11 +116,14 @@ impl CommandSpec for FindSpec {
     fn examples(&self) -> &'static [&'static str] {
         &[
             "\"find Python files\" -> name = \"*.py\", path = \".\"",
+            "\"find all Python files in .\" -> path = \".\", name = \"*.py\"",
             "\"find python files in src\" -> path = \"src\", name = \"*.py\"",
             "\"find all python files in this directory\" -> path = \".\", name = \"*.py\"",
             "\"find all rust files in src\" -> path = \"src\", name = \"*.rs\"",
             "\"find directories named node_modules\" -> file_type = \"directory\", name = \"node_modules\"",
+            "\"find all directories named src in .\" -> path = \".\", file_type = \"directory\", name = \"src\"",
             "\"find files at most 2 directories deep under this directory\" -> path = \".\", max_depth = 2",
+            "\"find files at most 2 directories deep under .\" -> path = \".\", max_depth = 2",
         ]
     }
 }

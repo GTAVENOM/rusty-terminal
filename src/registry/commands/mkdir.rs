@@ -83,6 +83,7 @@ impl CommandSpec for MkdirSpec {
     fn examples(&self) -> &'static [&'static str] {
         &[
             "\"make a folder named hello world\" -> path = \"hello world\", parents = false",
+            "\"create a directory called \\\"hello && goodbye\\\" inside .\" -> path = \"./hello && goodbye\", parents = false",
             "\"create nested directories a/b/c\" -> path = \"a/b/c\", parents = true",
             "\"make ~/Projects/a/b/c exist including directories in between\" -> path = \"~/Projects/a/b/c\", parents = true",
         ]

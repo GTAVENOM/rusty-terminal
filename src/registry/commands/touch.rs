@@ -16,7 +16,7 @@ impl TouchSpec {
                 ParameterSpec::required(
                     "path",
                     ParameterType::Path,
-                    "The file path to create or touch. Preserves spaces in filename intact.",
+                    "The file path to create or touch (e.g. 'notes.txt', 'script.sh'). You MUST set this to the filename specified in the request. NEVER set path to '.' for touch.",
                 ),
             ],
         }
@@ -66,6 +66,7 @@ impl CommandSpec for TouchSpec {
     fn examples(&self) -> &'static [&'static str] {
         &[
             "\"touch test.txt\" -> path = \"test.txt\"",
+            "\"create an empty file called notes.txt\" -> path = \"notes.txt\"",
             "\"create empty file notes.md\" -> path = \"notes.md\"",
             "\"make a new file called script.sh\" -> path = \"script.sh\"",
         ]

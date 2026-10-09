@@ -36,6 +36,12 @@ impl GrepSpec {
                     Some(SemanticValue::Boolean(false)),
                     "Whether to ignore uppercase and lowercase distinctions (-i). Set ignore_case = true whenever the user mentions 'ignoring capitalization', 'case-insensitive', 'case-agnostic', 'ignore case', 'regardless of case', or 'no case'. Otherwise set ignore_case = false. Example: 'search for TODO ignoring capitalization' -> ignore_case = true.",
                 ),
+                ParameterSpec::optional(
+                    "line_numbers",
+                    ParameterType::Boolean,
+                    Some(SemanticValue::Boolean(false)),
+                    "Whether to print line numbers with output lines (-n). Set line_numbers = true whenever the user asks for line numbers or mentions 'showing line numbers', 'with line numbers', or 'line number'. Example: 'search for fn main showing line numbers' -> line_numbers = true.",
+                ),
             ],
         }
     }
@@ -68,12 +74,20 @@ impl CommandBuilder for GrepBuilder {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
+        let line_numbers = params
+            .get("line_numbers")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
         let mut argv = Vec::new();
         if recursive {
             argv.push("-R".to_string());
         }
         if ignore_case {
             argv.push("-i".to_string());
+        }
+        if line_numbers {
+            argv.push("-n".to_string());
         }
         argv.push(pattern.to_string());
         argv.push(path.to_string());
@@ -110,6 +124,7 @@ impl CommandSpec for GrepSpec {
         &[
             "\"search recursively for TODO\" -> pattern = \"TODO\", recursive = true",
             "\"search for TODO in this directory ignoring capitalization\" -> pattern = \"TODO\", path = \".\", ignore_case = true",
+            "\"search for fn main in src showing line numbers\" -> pattern = \"fn main\", path = \"src\", line_numbers = true",
             "\"case-insensitive search for error in log\" -> pattern = \"error\", path = \"log\", ignore_case = true",
             "\"find lines containing fn main in src\" -> pattern = \"fn main\", path = \"src\"",
         ]

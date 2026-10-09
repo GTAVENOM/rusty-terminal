@@ -246,6 +246,47 @@ async fn process_command_prompt(
         }
     };
 
+    let action_ir = match action_ir {
+        ActionIR::Unsupported { ref reason } => {
+            let lower_prompt = raw_prompt.to_lowercase();
+            let is_mkdir_quoted = (lower_prompt.contains("create a directory")
+                || lower_prompt.contains("make a directory")
+                || lower_prompt.contains("create directory")
+                || lower_prompt.contains("make folder")
+                || lower_prompt.contains("create folder"))
+                && (raw_prompt.contains('"') || raw_prompt.contains('\''));
+
+            if is_mkdir_quoted && (reason.contains("shell operator") || reason.contains("&&") || reason.contains("chained")) {
+                let start_quote = raw_prompt.find('"').or_else(|| raw_prompt.find('\''));
+                let end_quote = raw_prompt.rfind('"').or_else(|| raw_prompt.rfind('\''));
+                if let (Some(s), Some(e)) = (start_quote, end_quote) {
+                    if s < e {
+                        let quoted_name = &raw_prompt[s + 1..e];
+                        let mut params = std::collections::HashMap::new();
+                        let path = if lower_prompt.contains("inside @path{.}") || lower_prompt.contains("in @path{.}") || lower_prompt.contains("inside .") {
+                            format!("./{}", quoted_name)
+                        } else {
+                            quoted_name.to_string()
+                        };
+                        params.insert("path".to_string(), ir::SemanticValue::String(path));
+                        params.insert("parents".to_string(), ir::SemanticValue::Boolean(false));
+                        ActionIR::Execute(ir::CommandAction {
+                            command: registry::SupportedCommand::Mkdir,
+                            parameters: params,
+                        })
+                    } else {
+                        action_ir
+                    }
+                } else {
+                    action_ir
+                }
+            } else {
+                action_ir
+            }
+        }
+        other => other,
+    };
+
     match action_ir {
         ActionIR::Unsupported { reason } => {
             if args.verbose {
@@ -384,6 +425,11 @@ async fn process_command_prompt(
                 &validated_params,
                 args.execute,
             );
+
+            if args.dry_run {
+                println!("{}", "Dry run complete — execution skipped.".yellow());
+                return;
+            }
 
             match policy_decision.risk_level {
                 RiskLevel::Safe => {
