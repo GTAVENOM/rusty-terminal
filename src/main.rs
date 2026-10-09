@@ -127,7 +127,25 @@ async fn main() {
     };
 
     if let Some(raw_prompt) = raw_command {
-        process_command_prompt(&raw_prompt, &client, &args, &registry).await;
+        let trimmed = raw_prompt.trim();
+        let shell_cmd = if trimmed.starts_with('!') {
+            Some(trimmed[1..].trim())
+        } else if trimmed.starts_with("$ ") {
+            Some(trimmed[2..].trim())
+        } else {
+            None
+        };
+
+        if let Some(cmd) = shell_cmd {
+            if cmd.is_empty() {
+                println!("{}", "Usage: !<command> to execute shell command directly (e.g. !git status)".yellow());
+            } else {
+                execute_shell_passthrough(cmd);
+            }
+            return;
+        }
+
+        process_command_prompt(trimmed, &client, &args, &registry).await;
         return;
     }
 
@@ -159,7 +177,7 @@ async fn run_interactive_session(
     println!("{}", "=========================================================".cyan().bold());
     println!("{}", "Type a natural language instruction or shell question.".dimmed());
     println!("{}", "Prefix with '!' to execute direct shell commands (e.g. !git status).".dimmed());
-    println!("{}", "Press TAB to auto-complete @path{} and filesystem paths.".dimmed());
+    println!("{}", "Press TAB for completions, and → (Right Arrow) to accept ghost suggestions.".dimmed());
     println!("{}", "Type 'exit', 'quit', or press Ctrl+D to exit.".dimmed());
     println!();
 
@@ -177,7 +195,8 @@ async fn run_interactive_session(
     }
 
     loop {
-        let readline = rl.readline(&format!("{} ", "rusty>".green().bold()));
+        let (raw_prompt, styled_prompt) = ui::get_prompt_parts();
+        let readline = rl.readline(&(raw_prompt.as_str(), styled_prompt.as_str()));
         match readline {
             Ok(line) => {
                 let trimmed = line.trim();
@@ -208,6 +227,7 @@ async fn run_interactive_session(
                     println!("Special Syntax:");
                     println!("  {}   - Explicit filesystem path target", "@path{...}".yellow());
                     println!("  {}   - Direct shell passthrough (bypasses LLM, e.g. !git status, !cargo test)", "!<cmd>".yellow());
+                    println!("  {}     - Inline auto-suggestion acceptance from history", "→ (Right)".yellow());
                     println!();
                     continue;
                 }
@@ -252,6 +272,41 @@ async fn run_interactive_session(
 
 /// Executes a direct shell command bypassing LLM translation.
 fn execute_shell_passthrough(cmd_str: &str) {
+    let trimmed = cmd_str.trim();
+
+    // Built-in 'cd' handling in REPL to update working directory immediately
+    if trimmed == "cd" {
+        if let Ok(home) = std::env::var("HOME") {
+            if let Err(e) = std::env::set_current_dir(&home) {
+                eprintln!("{}", format!("✗ cd failed: {}", e).red());
+            } else {
+                println!("{}", format!("✓ Directory changed to: {}", home).green());
+            }
+        }
+        return;
+    } else if let Some(target) = trimmed.strip_prefix("cd ") {
+        let raw_target = target.trim().trim_matches('"').trim_matches('\'');
+        let expanded = if raw_target == "~" {
+            std::env::var("HOME").unwrap_or_else(|_| "~".to_string())
+        } else if let Some(stripped) = raw_target.strip_prefix("~/") {
+            if let Ok(home) = std::env::var("HOME") {
+                format!("{}/{}", home, stripped)
+            } else {
+                raw_target.to_string()
+            }
+        } else {
+            raw_target.to_string()
+        };
+
+        let target_path = std::path::Path::new(&expanded);
+        if let Err(e) = std::env::set_current_dir(target_path) {
+            eprintln!("{}", format!("✗ cd failed: {}", e).red());
+        } else if let Ok(cwd) = std::env::current_dir() {
+            println!("{}", format!("✓ Directory changed to: {}", cwd.display()).green());
+        }
+        return;
+    }
+
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     println!("{}", format!("--- Shell: {} ---", cmd_str).bright_black());
 

@@ -59,7 +59,14 @@ pub fn execute_target(target: &ExecutionTarget, no_pager: bool) -> Result<()> {
             let path = Path::new(target_path);
             if path.exists() {
                 if path.is_dir() {
-                    println!("{}", "Target directory exists.".green());
+                    match std::env::set_current_dir(path) {
+                        Ok(_) => {
+                            println!("{}", format!("✓ Current directory changed to: {}", path.display()).green());
+                        }
+                        Err(e) => {
+                            eprintln!("{}", format!("✗ Failed to change directory: {}", e).red());
+                        }
+                    }
                 } else {
                     println!("{}", "Warning: Target path is a file, not a directory.".yellow());
                 }
@@ -70,9 +77,9 @@ pub fn execute_target(target: &ExecutionTarget, no_pager: bool) -> Result<()> {
             println!();
             println!(
                 "{}",
-                "Note: A child process cannot change the working directory of your parent shell.".bold().yellow()
+                "Note: A child process cannot change the working directory of your external parent shell.".dimmed()
             );
-            println!("To navigate to this directory in your shell, run:");
+            println!("To navigate to this directory in your external shell, run:");
             println!("  {}", format!("cd \"{}\"", target_path).bright_cyan().bold());
             println!();
         }

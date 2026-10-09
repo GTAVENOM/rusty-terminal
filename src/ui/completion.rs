@@ -85,15 +85,20 @@ impl Completer for PathCompleter {
     }
 }
 
+use rustyline::hint::HistoryHinter;
+use std::borrow::Cow;
+
 /// Combined Helper implementing rustyline's Helper, Completer, Hinter, Highlighter, Validator.
 pub struct RustyHelper {
     pub completer: PathCompleter,
+    pub hinter: HistoryHinter,
 }
 
 impl RustyHelper {
     pub fn new(is_parameter_mode: bool) -> Self {
         Self {
             completer: PathCompleter::new(is_parameter_mode),
+            hinter: HistoryHinter {},
         }
     }
 }
@@ -115,11 +120,194 @@ impl Completer for RustyHelper {
 
 impl Hinter for RustyHelper {
     type Hint = String;
+
+    fn hint(&self, line: &str, pos: usize, ctx: &Context<'_>) -> Option<Self::Hint> {
+        if self.completer.is_parameter_mode {
+            return None;
+        }
+        self.hinter.hint(line, pos, ctx)
+    }
 }
 
-impl Highlighter for RustyHelper {}
+impl Highlighter for RustyHelper {
+    fn highlight_hint<'h>(&self, hint: &'h str) -> Cow<'h, str> {
+        Cow::Owned(format!("\x1b[2;90m{}\x1b[0m", hint))
+    }
+
+    fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
+        Cow::Owned(highlight_syntax(line))
+    }
+
+    fn highlight_char(&self, _line: &str, _pos: usize, _forced: rustyline::highlight::CmdKind) -> bool {
+        true
+    }
+}
 
 impl Validator for RustyHelper {}
+
+/// Real-time syntax highlighter for natural language prompts, entity tags, and shell passthroughs.
+pub fn highlight_syntax(line: &str) -> String {
+    if line.is_empty() {
+        return String::new();
+    }
+
+    // 1. Direct shell passthrough: !<cmd> or $ <cmd>
+    if let Some(cmd) = line.strip_prefix('!') {
+        let mut out = String::from("\x1b[1;35m!\x1b[0m");
+        out.push_str(&highlight_shell_line(cmd));
+        return out;
+    }
+    if let Some(cmd) = line.strip_prefix("$ ") {
+        let mut out = String::from("\x1b[1;35m$ \x1b[0m");
+        out.push_str(&highlight_shell_line(cmd));
+        return out;
+    }
+
+    // 2. Tokenize prompt for entities, strings, keywords, numbers, and flags
+    let mut out = String::new();
+    let chars: Vec<char> = line.chars().collect();
+    let n = chars.len();
+    let mut i = 0;
+
+    while i < n {
+        // Entity tag: @path{...} or @url{...}
+        if chars[i] == '@' {
+            let remaining: String = chars[i..].iter().collect();
+            if remaining.starts_with("@path{") {
+                out.push_str("\x1b[1;33m@path{\x1b[0m\x1b[33m");
+                i += 6;
+                let mut closed = false;
+                while i < n {
+                    if chars[i] == '}' {
+                        out.push_str("\x1b[0m\x1b[1;33m}\x1b[0m");
+                        i += 1;
+                        closed = true;
+                        break;
+                    }
+                    out.push(chars[i]);
+                    i += 1;
+                }
+                if !closed {
+                    out.push_str("\x1b[0m");
+                }
+                continue;
+            } else if remaining.starts_with("@url{") {
+                out.push_str("\x1b[1;36m@url{\x1b[0m\x1b[36m");
+                i += 5;
+                let mut closed = false;
+                while i < n {
+                    if chars[i] == '}' {
+                        out.push_str("\x1b[0m\x1b[1;36m}\x1b[0m");
+                        i += 1;
+                        closed = true;
+                        break;
+                    }
+                    out.push(chars[i]);
+                    i += 1;
+                }
+                if !closed {
+                    out.push_str("\x1b[0m");
+                }
+                continue;
+            }
+        }
+
+        // Quoted string literal
+        if chars[i] == '"' || chars[i] == '\'' {
+            let quote = chars[i];
+            out.push_str("\x1b[32m");
+            out.push(quote);
+            i += 1;
+            while i < n {
+                let c = chars[i];
+                out.push(c);
+                i += 1;
+                if c == quote {
+                    break;
+                }
+            }
+            out.push_str("\x1b[0m");
+            continue;
+        }
+
+        // Whitespace preservation
+        if chars[i].is_whitespace() {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+
+        // Regular word / token
+        let start = i;
+        while i < n && !chars[i].is_whitespace() && chars[i] != '"' && chars[i] != '\'' && chars[i] != '@' {
+            i += 1;
+        }
+        let token: String = chars[start..i].iter().collect();
+
+        if is_registered_keyword(&token) {
+            out.push_str("\x1b[1;32m");
+            out.push_str(&token);
+            out.push_str("\x1b[0m");
+        } else if token.starts_with('-') && token.len() > 1 {
+            out.push_str("\x1b[36m");
+            out.push_str(&token);
+            out.push_str("\x1b[0m");
+        } else if token.chars().all(|c| c.is_ascii_digit()) {
+            out.push_str("\x1b[35m");
+            out.push_str(&token);
+            out.push_str("\x1b[0m");
+        } else {
+            out.push_str(&token);
+        }
+    }
+
+    out
+}
+
+/// Highlights command line following shell passthrough (! or $).
+fn highlight_shell_line(cmd: &str) -> String {
+    let mut out = String::new();
+    let trimmed = cmd.trim_start();
+    let leading_spaces = &cmd[..cmd.len() - trimmed.len()];
+    out.push_str(leading_spaces);
+
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    if let Some(first_word) = parts.next() {
+        out.push_str("\x1b[1;36m");
+        out.push_str(first_word);
+        out.push_str("\x1b[0m");
+    }
+    if let Some(rest) = parts.next() {
+        out.push(' ');
+        out.push_str(&highlight_syntax(rest));
+    }
+    out
+}
+
+/// Checks whether a token is an action/capability keyword to highlight.
+fn is_registered_keyword(token: &str) -> bool {
+    matches!(
+        token.to_lowercase().as_str(),
+        "find"
+            | "list"
+            | "copy"
+            | "move"
+            | "delete"
+            | "remove"
+            | "grep"
+            | "mkdir"
+            | "cat"
+            | "touch"
+            | "chmod"
+            | "git"
+            | "cd"
+            | "help"
+            | "clear"
+            | "exit"
+            | "quit"
+            | "ls"
+    )
+}
 
 /// Finds an unclosed `@path{` before the cursor.
 /// Returns `Some((start_index_of_path_content, path_prefix))` if inside `@path{...`.
@@ -436,5 +624,57 @@ mod tests {
         // "carg" should complete to "cargo " if cargo is in PATH
         let (_, candidates) = completer.complete_internal("carg", 4);
         assert!(candidates.iter().any(|c| c.display == "cargo"));
+    }
+
+    fn strip_ansi(s: &str) -> String {
+        let mut result = String::new();
+        let mut inside_esc = false;
+        for c in s.chars() {
+            if c == '\x1b' {
+                inside_esc = true;
+            } else if inside_esc {
+                if c == 'm' {
+                    inside_esc = false;
+                }
+            } else {
+                result.push(c);
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn test_highlight_syntax_preserves_characters() {
+        let test_cases = [
+            "!git status",
+            "$ cargo check",
+            "list all files in @path{src/main.rs}",
+            "find . -name \"*.rs\" -maxdepth 2",
+            "delete file @path{test.txt}",
+            "copy @path{Cargo.toml} to @path{backup/}",
+            "grep 'fn main' in @path{src/}",
+            "incomplete entity @path{src/",
+            "",
+            "   just spaces   ",
+        ];
+
+        for input in test_cases {
+            let highlighted = highlight_syntax(input);
+            let stripped = strip_ansi(&highlighted);
+            assert_eq!(stripped, input, "Failed to preserve string for: {}", input);
+        }
+    }
+
+    #[test]
+    fn test_highlight_syntax_colors_entities_and_shell() {
+        let shell = highlight_syntax("!git status");
+        assert!(shell.contains("\x1b[1;35m!\x1b[0m"));
+        assert!(shell.contains("\x1b[1;36mgit\x1b[0m"));
+
+        let entity = highlight_syntax("copy @path{src/main.rs} to backup");
+        assert!(entity.contains("\x1b[1;33m@path{\x1b[0m"));
+        assert!(entity.contains("\x1b[33msrc/main.rs\x1b[0m"));
+        assert!(entity.contains("\x1b[1;33m}\x1b[0m"));
+        assert!(entity.contains("\x1b[1;32mcopy\x1b[0m"));
     }
 }

@@ -95,6 +95,96 @@ pub fn get_history_path() -> Option<std::path::PathBuf> {
         .map(|h| std::path::PathBuf::from(h).join(".rusty_history"))
 }
 
+/// Inspects current working directory and ancestors for a `.git` repository,
+/// returning the active branch name or short commit hash.
+pub fn get_git_branch() -> Option<String> {
+    let mut current = std::env::current_dir().ok()?;
+    loop {
+        let git_dir = current.join(".git");
+        if git_dir.is_dir() {
+            let head_file = git_dir.join("HEAD");
+            if let Ok(content) = std::fs::read_to_string(head_file) {
+                let trimmed = content.trim();
+                if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
+                    return Some(branch.to_string());
+                } else if trimmed.len() >= 7 {
+                    return Some(trimmed[..7].to_string());
+                }
+            }
+            return None;
+        } else if git_dir.is_file() {
+            // Worktree or submodule pointing to gitdir: <path>
+            if let Ok(content) = std::fs::read_to_string(git_dir) {
+                if let Some(gitdir_rel) = content.trim().strip_prefix("gitdir:") {
+                    let gitdir_path = current.join(gitdir_rel.trim());
+                    let head_file = gitdir_path.join("HEAD");
+                    if let Ok(head_content) = std::fs::read_to_string(head_file) {
+                        let trimmed = head_content.trim();
+                        if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
+                            return Some(branch.to_string());
+                        } else if trimmed.len() >= 7 {
+                            return Some(trimmed[..7].to_string());
+                        }
+                    }
+                }
+            }
+            return None;
+        }
+
+        if !current.pop() {
+            break;
+        }
+    }
+    None
+}
+
+/// Generates a dynamic, colorized prompt pair `(raw, styled)` reflecting the active CWD and Git branch.
+/// Rustyline uses `raw` for accurate column calculations / line-wrapping and `styled` for ANSI terminal output.
+pub fn get_prompt_parts() -> (String, String) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let home = std::env::var("HOME").ok().map(std::path::PathBuf::from);
+
+    let display_path = if let Some(ref home_path) = home {
+        if let Ok(suffix) = cwd.strip_prefix(home_path) {
+            if suffix.as_os_str().is_empty() {
+                "~".to_string()
+            } else {
+                format!("~/{}", suffix.display())
+            }
+        } else {
+            cwd.display().to_string()
+        }
+    } else {
+        cwd.display().to_string()
+    };
+
+    let branch = get_git_branch();
+
+    match branch {
+        Some(b) => {
+            let raw = format!("rusty ({}) [{}]> ", b, display_path);
+            let styled = format!(
+                "{} {} {}{} ",
+                "rusty".cyan().bold(),
+                format!("({})", b).magenta(),
+                format!("[{}]", display_path).bright_blue(),
+                ">".green().bold()
+            );
+            (raw, styled)
+        }
+        None => {
+            let raw = format!("rusty [{}]> ", display_path);
+            let styled = format!(
+                "{} {}{} ",
+                "rusty".cyan().bold(),
+                format!("[{}]", display_path).bright_blue(),
+                ">".green().bold()
+            );
+            (raw, styled)
+        }
+    }
+}
+
 pub fn create_editor(
     is_parameter_mode: bool,
 ) -> Result<rustyline::Editor<completion::RustyHelper, rustyline::history::DefaultHistory>, rustyline::error::ReadlineError> {
@@ -232,4 +322,25 @@ pub fn print_diagnostic_trace(ctx: &DiagnosticContext) {
     }
     println!("{}", "=============================================================".magenta().bold());
     println!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_get_git_branch_in_current_repo() {
+        let branch = get_git_branch();
+        assert!(branch.is_some());
+        assert_eq!(branch.unwrap(), "main");
+    }
+
+    #[test]
+    fn test_get_prompt_parts() {
+        let (raw, styled) = get_prompt_parts();
+        assert!(raw.starts_with("rusty (main) ["));
+        assert!(raw.ends_with("]> "));
+        assert!(styled.contains("rusty"));
+        assert!(styled.contains("main"));
+    }
 }
