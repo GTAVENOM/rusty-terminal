@@ -170,7 +170,9 @@ pub fn highlight_syntax(line: &str) -> String {
     let mut i = 0;
 
     while i < n {
-        // Entity tag: @path{...} or @url{...}
+        let loop_start_i = i;
+
+        // Entity tag: @path{...}, @url{...}, or typing prefix like @, @p, @path
         if chars[i] == '@' {
             let remaining: String = chars[i..].iter().collect();
             if remaining.starts_with("@path{") {
@@ -209,6 +211,34 @@ pub fn highlight_syntax(line: &str) -> String {
                     out.push_str("\x1b[0m");
                 }
                 continue;
+            } else {
+                // Typing prefix for entity tag (e.g. @, @p, @path) or bare @
+                let mut tag_len = 1;
+                while i + tag_len < n
+                    && !chars[i + tag_len].is_whitespace()
+                    && chars[i + tag_len] != '{'
+                    && chars[i + tag_len] != '}'
+                    && chars[i + tag_len] != '"'
+                    && chars[i + tag_len] != '\''
+                {
+                    tag_len += 1;
+                }
+                let prefix: String = chars[i..i + tag_len].iter().collect();
+                if "@path".starts_with(&prefix) || prefix.starts_with("@path") {
+                    out.push_str("\x1b[1;33m");
+                    out.push_str(&prefix);
+                    out.push_str("\x1b[0m");
+                } else if "@url".starts_with(&prefix) || prefix.starts_with("@url") {
+                    out.push_str("\x1b[1;36m");
+                    out.push_str(&prefix);
+                    out.push_str("\x1b[0m");
+                } else {
+                    out.push_str("\x1b[1;33m");
+                    out.push_str(&prefix);
+                    out.push_str("\x1b[0m");
+                }
+                i += tag_len;
+                continue;
             }
         }
 
@@ -244,20 +274,28 @@ pub fn highlight_syntax(line: &str) -> String {
         }
         let token: String = chars[start..i].iter().collect();
 
-        if is_registered_keyword(&token) {
-            out.push_str("\x1b[1;32m");
-            out.push_str(&token);
-            out.push_str("\x1b[0m");
-        } else if token.starts_with('-') && token.len() > 1 {
-            out.push_str("\x1b[36m");
-            out.push_str(&token);
-            out.push_str("\x1b[0m");
-        } else if token.chars().all(|c| c.is_ascii_digit()) {
-            out.push_str("\x1b[35m");
-            out.push_str(&token);
-            out.push_str("\x1b[0m");
-        } else {
-            out.push_str(&token);
+        if !token.is_empty() {
+            if is_registered_keyword(&token) {
+                out.push_str("\x1b[1;32m");
+                out.push_str(&token);
+                out.push_str("\x1b[0m");
+            } else if token.starts_with('-') && token.len() > 1 {
+                out.push_str("\x1b[36m");
+                out.push_str(&token);
+                out.push_str("\x1b[0m");
+            } else if token.chars().all(|c| c.is_ascii_digit()) {
+                out.push_str("\x1b[35m");
+                out.push_str(&token);
+                out.push_str("\x1b[0m");
+            } else {
+                out.push_str(&token);
+            }
+        }
+
+        // Universal progress safeguard: ensure `i` strictly advances on every iteration
+        if i <= loop_start_i {
+            out.push(chars[i]);
+            i += 1;
         }
     }
 
@@ -646,6 +684,16 @@ mod tests {
     #[test]
     fn test_highlight_syntax_preserves_characters() {
         let test_cases = [
+            "@",
+            "@p",
+            "@path",
+            "@path{",
+            "@url",
+            "@url{",
+            "copy @",
+            "copy @p",
+            "@@@@",
+            "user@example.com",
             "!git status",
             "$ cargo check",
             "list all files in @path{src/main.rs}",
@@ -663,6 +711,22 @@ mod tests {
             let stripped = strip_ansi(&highlighted);
             assert_eq!(stripped, input, "Failed to preserve string for: {}", input);
         }
+    }
+
+    #[test]
+    fn test_highlight_at_symbol_does_not_freeze() {
+        // Specifically test the exact scenarios where user types @ in interactive prompt
+        let at_alone = highlight_syntax("@");
+        assert!(at_alone.contains('@'));
+
+        let at_p = highlight_syntax("@p");
+        assert!(at_p.contains("@p"));
+
+        let copy_at = highlight_syntax("copy @");
+        assert!(copy_at.contains('@'));
+
+        let multi_at = highlight_syntax("@@@");
+        assert!(multi_at.contains("@@@"));
     }
 
     #[test]
