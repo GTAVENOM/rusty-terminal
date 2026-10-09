@@ -158,6 +158,7 @@ async fn run_interactive_session(
     println!("{}", "           Rusty Terminal Interactive Shell              ".cyan().bold());
     println!("{}", "=========================================================".cyan().bold());
     println!("{}", "Type a natural language instruction or shell question.".dimmed());
+    println!("{}", "Prefix with '!' to execute direct shell commands (e.g. !git status).".dimmed());
     println!("{}", "Press TAB to auto-complete @path{} and filesystem paths.".dimmed());
     println!("{}", "Type 'exit', 'quit', or press Ctrl+D to exit.".dimmed());
     println!();
@@ -170,6 +171,11 @@ async fn run_interactive_session(
         }
     };
 
+    let history_path = ui::get_history_path();
+    if let Some(ref path) = history_path {
+        let _ = rl.load_history(path);
+    }
+
     loop {
         let readline = rl.readline(&format!("{} ", "rusty>".green().bold()));
         match readline {
@@ -178,8 +184,6 @@ async fn run_interactive_session(
                 if trimmed.is_empty() {
                     continue;
                 }
-                rl.add_history_entry(trimmed).ok();
-
                 if trimmed == "exit" || trimmed == "quit" {
                     println!("{}", "Goodbye!".cyan());
                     break;
@@ -189,6 +193,11 @@ async fn run_interactive_session(
                     std::io::stdout().flush().ok();
                     continue;
                 }
+
+                rl.add_history_entry(trimmed).ok();
+                if let Some(ref path) = history_path {
+                    let _ = rl.save_history(path);
+                }
                 if trimmed == "help" {
                     println!();
                     println!("{}", "Available Capabilities:".bold());
@@ -197,7 +206,27 @@ async fn run_interactive_session(
                     }
                     println!();
                     println!("Special Syntax:");
-                    println!("  {} - Explicit filesystem path target", "@path{...}".yellow());
+                    println!("  {}   - Explicit filesystem path target", "@path{...}".yellow());
+                    println!("  {}   - Direct shell passthrough (bypasses LLM, e.g. !git status, !cargo test)", "!<cmd>".yellow());
+                    println!();
+                    continue;
+                }
+
+                // Direct Shell Passthrough (!<command> or $ <command>)
+                let shell_cmd = if trimmed.starts_with('!') {
+                    Some(trimmed[1..].trim())
+                } else if trimmed.starts_with("$ ") {
+                    Some(trimmed[2..].trim())
+                } else {
+                    None
+                };
+
+                if let Some(cmd) = shell_cmd {
+                    if cmd.is_empty() {
+                        println!("{}", "Usage: !<command> to execute shell command directly (e.g. !git status)".yellow());
+                    } else {
+                        execute_shell_passthrough(cmd);
+                    }
                     println!();
                     continue;
                 }
@@ -217,6 +246,35 @@ async fn run_interactive_session(
                 ui::print_error(&format!("Readline error: {}", err));
                 break;
             }
+        }
+    }
+}
+
+/// Executes a direct shell command bypassing LLM translation.
+fn execute_shell_passthrough(cmd_str: &str) {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
+    println!("{}", format!("--- Shell: {} ---", cmd_str).bright_black());
+
+    match std::process::Command::new(&shell)
+        .arg("-c")
+        .arg(cmd_str)
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .status()
+    {
+        Ok(status) => {
+            println!();
+            if status.success() {
+                println!("{}", "✓ Shell process finished successfully.".green());
+            } else if let Some(code) = status.code() {
+                eprintln!("{}", format!("✗ Shell process exited with code: {}", code).red());
+            } else {
+                eprintln!("{}", "✗ Shell process terminated by signal.".red());
+            }
+        }
+        Err(e) => {
+            ui::print_error(&format!("Failed to execute shell command '{}': {:#}", cmd_str, e));
         }
     }
 }

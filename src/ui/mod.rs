@@ -88,12 +88,30 @@ pub fn print_clarify(question: &str) {
     println!();
 }
 
+/// Returns the path to the persistent REPL history file (~/.rusty_history).
+pub fn get_history_path() -> Option<std::path::PathBuf> {
+    std::env::var("HOME")
+        .ok()
+        .map(|h| std::path::PathBuf::from(h).join(".rusty_history"))
+}
+
 pub fn create_editor(
     is_parameter_mode: bool,
 ) -> Result<rustyline::Editor<completion::RustyHelper, rustyline::history::DefaultHistory>, rustyline::error::ReadlineError> {
-    let config = rustyline::Config::builder()
-        .completion_type(rustyline::CompletionType::Circular)
-        .build();
+    let builder = rustyline::Config::builder()
+        .completion_type(rustyline::CompletionType::Circular);
+
+    let builder = match builder.max_history_size(2000) {
+        Ok(b) => b,
+        Err(_) => rustyline::Config::builder().completion_type(rustyline::CompletionType::Circular),
+    };
+
+    let builder = match builder.history_ignore_dups(true) {
+        Ok(b) => b,
+        Err(_) => rustyline::Config::builder().completion_type(rustyline::CompletionType::Circular),
+    };
+
+    let config = builder.build();
     let mut rl = rustyline::Editor::with_config(config)?;
     rl.set_helper(Some(completion::RustyHelper::new(is_parameter_mode)));
     Ok(rl)
