@@ -72,6 +72,83 @@ pub fn print_action_card(
     println!();
 }
 
+pub fn print_explanation_card(
+    action: &CommandAction,
+    spec: &dyn crate::registry::spec::CommandSpec,
+    _capabilities: &CapabilitySet,
+    parameters: &HashMap<String, SemanticValue>,
+    target: &ExecutionTarget,
+    risk_level: &crate::executor::policy::RiskLevel,
+) {
+    println!();
+    println!("{}", "=============================================================".cyan().bold());
+    println!("{}", "                     COMMAND EXPLANATION                     ".cyan().bold());
+    println!("{}", "=============================================================".cyan().bold());
+    println!();
+
+    println!("{}", "Command to Run:".bold());
+    match target {
+        ExecutionTarget::Process { executable, argv } => {
+            let formatted_args: Vec<String> = argv
+                .iter()
+                .map(|a| {
+                    if a.contains(' ') || a.is_empty() {
+                        format!("\"{}\"", a)
+                    } else {
+                        a.clone()
+                    }
+                })
+                .collect();
+            println!("  {} {}", executable.bright_cyan().bold(), formatted_args.join(" ").bright_yellow());
+        }
+        ExecutionTarget::Builtin(crate::registry::spec::BuiltinAction::ChangeDirectory { target_path }) => {
+            println!("  {} \"{}\"", "builtin cd ->".bright_cyan().bold(), target_path.bright_yellow());
+        }
+    }
+    println!();
+
+    println!("{}: {}", "Action Capability".bold(), action.command.as_str().cyan().bold());
+    println!("  {}", spec.description().dimmed());
+    println!();
+
+    println!("{}", "Parameter & Flag Breakdown:".bold());
+    let spec_params = spec.parameters();
+    for (param_name, val) in parameters {
+        let desc = spec_params
+            .iter()
+            .find(|p| p.name == param_name.as_str())
+            .map(|p| p.description)
+            .unwrap_or("");
+        println!(
+            "  • {:<14} = {:<16} {}",
+            param_name.cyan().bold(),
+            val.to_display_string().bright_yellow(),
+            desc.dimmed()
+        );
+    }
+    println!();
+
+    println!("{}", "Safety Assessment:".bold());
+    match risk_level {
+        crate::executor::policy::RiskLevel::Safe => {
+            println!("  • Risk Level:     {}", "[SAFE]".green().bold());
+            println!("  • Effect:         {}", "Read-only operation (no filesystem modifications)".dimmed());
+        }
+        crate::executor::policy::RiskLevel::StandardMutation => {
+            println!("  • Risk Level:     {}", "[STANDARD MUTATION]".yellow().bold());
+            println!("  • Effect:         {}", "Modifies filesystem targets (create, copy, or move)".dimmed());
+        }
+        crate::executor::policy::RiskLevel::HighRisk => {
+            println!("  • Risk Level:     {}", "[HIGH RISK]".red().bold());
+            println!("  • Effect:         {}", "Sensitive system paths or destructive operation (requires verification)".dimmed());
+        }
+    }
+
+    println!();
+    println!("{}", "=============================================================".cyan().bold());
+    println!();
+}
+
 pub fn print_unsupported(reason: &str) {
     println!();
     println!("{}", "=== Action Not Supported ===".red().bold());

@@ -24,6 +24,10 @@ pub struct Cli {
     #[arg(short = 'x', long = "execute", default_value_t = false)]
     pub execute: bool,
 
+    /// Explain a prompt or command and its flags without running it immediately
+    #[arg(short = 'e', long = "explain", value_name = "PROMPT", conflicts_with_all = ["command", "question"])]
+    pub explain: Option<String>,
+
     /// Ollama model name (overrides config file default)
     #[arg(short = 'm', long = "model")]
     pub model: Option<String>,
@@ -76,3 +80,27 @@ pub struct Cli {
     #[arg(value_name = "PROMPT")]
     pub prompt_args: Vec<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_explain_short_flag() {
+        let args = Cli::try_parse_from(["rusty-cli", "-e", "find all rust files"]).unwrap();
+        assert_eq!(args.explain, Some("find all rust files".to_string()));
+    }
+
+    #[test]
+    fn test_explain_long_flag() {
+        let args = Cli::try_parse_from(["rusty-cli", "--explain", "tar -czvf test.tar.gz src"]).unwrap();
+        assert_eq!(args.explain, Some("tar -czvf test.tar.gz src".to_string()));
+    }
+
+    #[test]
+    fn test_positional_explain_args() {
+        let args = Cli::try_parse_from(["rusty-cli", "explain", "list", "all", "files"]).unwrap();
+        assert_eq!(args.prompt_args, vec!["explain", "list", "all", "files"]);
+    }
+}
+

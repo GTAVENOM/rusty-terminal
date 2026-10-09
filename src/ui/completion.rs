@@ -344,6 +344,7 @@ fn is_registered_keyword(token: &str) -> bool {
             | "exit"
             | "quit"
             | "ls"
+            | "explain"
     )
 }
 
@@ -740,5 +741,11 @@ mod tests {
         assert!(entity.contains("\x1b[33msrc/main.rs\x1b[0m"));
         assert!(entity.contains("\x1b[1;33m}\x1b[0m"));
         assert!(entity.contains("\x1b[1;32mcopy\x1b[0m"));
+    }
+
+    #[test]
+    fn test_highlight_syntax_colors_explain() {
+        let explain = highlight_syntax("explain find all rust files");
+        assert!(explain.contains("\x1b[1;32mexplain\x1b[0m"));
     }
 }

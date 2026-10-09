@@ -145,6 +145,27 @@ async fn main() {
         return;
     }
 
+    // 1b. Explain Mode (-e, --explain, or positional 'explain ...')
+    let explain_command = if let Some(ref exp_cmd) = args.explain {
+        Some(exp_cmd.clone())
+    } else if !args.prompt_args.is_empty() && args.prompt_args[0] == "explain" {
+        Some(args.prompt_args[1..].join(" "))
+    } else {
+        None
+    };
+
+    if let Some(target_prompt) = explain_command {
+        let trimmed = target_prompt.trim();
+        if trimmed.is_empty() {
+            println!("{}", "Usage: rusty-cli explain <command or prompt>".yellow());
+            println!("{}", "Example: rusty-cli explain \"find all rust files larger than 1MB\"".dimmed());
+            return;
+        }
+        let expanded = config.resolve_alias(trimmed).unwrap_or_else(|| trimmed.to_string());
+        process_explain_prompt(expanded.trim(), &client, &args, &registry, &config).await;
+        return;
+    }
+
     // 2. Command Mode: via -c <PROMPT> or positional arguments
     let raw_command = if let Some(ref raw_cmd) = args.command {
         if raw_cmd == "-" {
@@ -217,6 +238,7 @@ async fn run_interactive_session(
     println!("{}", "=========================================================".cyan().bold());
     println!("{}", "Type a natural language instruction or shell question.".dimmed());
     println!("{}", "Prefix with '!' to execute direct shell commands (e.g. !git status).".dimmed());
+    println!("{}", "Prefix with 'explain' to break down a command or flags without executing.".dimmed());
     println!("{}", "Press TAB for completions, and → (Right Arrow) to accept ghost suggestions.".dimmed());
     println!("{}", "Type 'exit', 'quit', or press Ctrl+D to exit.".dimmed());
     println!();
@@ -268,6 +290,7 @@ async fn run_interactive_session(
                     println!("  {}   - Explicit filesystem path target", "@path{...}".yellow());
                     println!("  {}   - Direct shell passthrough (bypasses LLM, e.g. !git status, !cargo test)", "!<cmd>".yellow());
                     println!("  {}     - Inline auto-suggestion acceptance from history", "→ (Right)".yellow());
+                    println!("  {} - Explain a prompt, command, or flags without executing", "explain <cmd>".yellow());
                     if !config.aliases.is_empty() {
                         println!();
                         println!("Configured Aliases:");
@@ -291,6 +314,31 @@ async fn run_interactive_session(
                 };
 
                 let effective_trimmed = expanded_str.trim();
+
+                // Explain mode in REPL
+                if effective_trimmed == "explain"
+                    || effective_trimmed.starts_with("explain ")
+                    || effective_trimmed.starts_with("explain:")
+                {
+                    let target = if effective_trimmed == "explain" {
+                        ""
+                    } else {
+                        effective_trimmed
+                            .strip_prefix("explain:")
+                            .unwrap_or_else(|| effective_trimmed.strip_prefix("explain").unwrap())
+                            .trim()
+                    };
+                    if target.is_empty() {
+                        println!("{}", "Usage: explain <command or prompt>".yellow());
+                        println!("{}", "Example: explain list all rust files sorted by size".dimmed());
+                        println!();
+                        continue;
+                    }
+                    let target_expanded = config.resolve_alias(target).unwrap_or_else(|| target.to_string());
+                    process_explain_prompt(target_expanded.trim(), client, args, registry, config).await;
+                    println!();
+                    continue;
+                }
 
                 // Direct Shell Passthrough (!<command> or $ <command>)
                 let shell_cmd = if effective_trimmed.starts_with('!') {
@@ -699,6 +747,230 @@ async fn process_command_prompt(
 
             if config.repl.show_timings {
                 println!("{}", ui::format_timing_badge(Some(llm_duration), Some(exec_duration)));
+            }
+        }
+    }
+}
+
+/// Explains a natural language prompt or shell command.
+/// For registered commands, outputs a Command Explanation Card, safety risk assessment, and prompts to execute.
+/// For arbitrary or non-registered commands (e.g. tar, awk), asks Ollama for an in-depth breakdown.
+async fn process_explain_prompt(
+    raw_prompt: &str,
+    client: &OllamaClient,
+    args: &Cli,
+    registry: &CommandRegistry,
+    config: &RustyConfig,
+) {
+    if raw_prompt.trim().is_empty() {
+        println!("{}", "Please provide a command or prompt to explain. Usage: explain <prompt>".yellow());
+        return;
+    }
+
+    // Deterministic Entity Resolution (@path{...}, @url{...})
+    let resolved = entity::parse_and_resolve_entities(raw_prompt);
+
+    let temperature = args.temperature.or(config.model.temperature).unwrap_or(0.0);
+    let inference_config = InferenceConfig::with_temperature(temperature);
+
+    let effective_model = args.model.as_deref().unwrap_or(&config.model.default);
+    let effective_host = args.host.as_deref().unwrap_or(&config.model.endpoint);
+
+    let llm_start = std::time::Instant::now();
+    println!("{}", "Analyzing command and generating explanation...".dimmed());
+
+    let parse_res = client
+        .parse_action(&resolved.processed_prompt, registry, &inference_config)
+        .await;
+
+    let llm_duration = llm_start.elapsed();
+
+    let (mut action_ir, raw_json) = match parse_res {
+        Ok((action, json)) => (action, json),
+        Err(e) => {
+            ui::print_error(&format!("{:#}", e));
+            return;
+        }
+    };
+
+    // Refinement fallback for quoted mkdir syntax
+    action_ir = match action_ir {
+        ActionIR::Unsupported { ref reason } => {
+            let lower_prompt = raw_prompt.to_lowercase();
+            let is_mkdir_quoted = (lower_prompt.contains("create a directory")
+                || lower_prompt.contains("make a directory")
+                || lower_prompt.contains("create directory")
+                || lower_prompt.contains("make folder")
+                || lower_prompt.contains("create folder"))
+                && (raw_prompt.contains('"') || raw_prompt.contains('\''));
+
+            if is_mkdir_quoted && (reason.contains("shell operator") || reason.contains("&&") || reason.contains("chained")) {
+                let start_quote = raw_prompt.find('"').or_else(|| raw_prompt.find('\''));
+                let end_quote = raw_prompt.rfind('"').or_else(|| raw_prompt.rfind('\''));
+                if let (Some(s), Some(e)) = (start_quote, end_quote) {
+                    if s < e {
+                        let quoted_name = &raw_prompt[s + 1..e];
+                        let mut params = std::collections::HashMap::new();
+                        let path = if lower_prompt.contains("inside @path{.}") || lower_prompt.contains("in @path{.}") || lower_prompt.contains("inside .") {
+                            format!("./{}", quoted_name)
+                        } else {
+                            quoted_name.to_string()
+                        };
+                        params.insert("path".to_string(), ir::SemanticValue::String(path));
+                        params.insert("parents".to_string(), ir::SemanticValue::Boolean(false));
+                        ActionIR::Execute(ir::CommandAction {
+                            command: registry::SupportedCommand::Mkdir,
+                            parameters: params,
+                        })
+                    } else {
+                        action_ir
+                    }
+                } else {
+                    action_ir
+                }
+            } else {
+                action_ir
+            }
+        }
+        other => other,
+    };
+
+    match action_ir {
+        ActionIR::Execute(mut cmd_action) => {
+            validation::normalize_semantic_action(raw_prompt, &mut cmd_action);
+
+            let spec = match registry.get(cmd_action.command) {
+                Some(s) => s,
+                None => {
+                    ui::print_error(&format!("Action '{}' is not registered in system", cmd_action.command));
+                    return;
+                }
+            };
+
+            let validated_params = match validate_and_process(registry, &cmd_action) {
+                Ok(params) => params,
+                Err(e) => {
+                    ui::print_error(&format!("Validation failed: {}", e));
+                    return;
+                }
+            };
+
+            let builder = spec.builder();
+            let target = match builder.build_execution_target(&validated_params) {
+                Ok(t) => t,
+                Err(e) => {
+                    ui::print_error(&format!("Argument building failed: {}", e));
+                    return;
+                }
+            };
+
+            if args.verbose {
+                ui::print_diagnostic_trace(&ui::DiagnosticContext {
+                    user_input: raw_prompt,
+                    entities: &resolved.entities,
+                    model: effective_model,
+                    host: effective_host,
+                    temperature,
+                    raw_json: &raw_json,
+                    action_name: cmd_action.command.as_str(),
+                    validated_params: Some(&validated_params),
+                    target: Some(&target),
+                });
+            }
+
+            let capabilities = spec.dynamic_capabilities(&validated_params);
+            let policy_decision = PolicyEngine::evaluate(
+                &capabilities,
+                &validated_params,
+                false,
+            );
+
+            // Display Explanation Card
+            ui::print_explanation_card(
+                &cmd_action,
+                spec,
+                &capabilities,
+                &validated_params,
+                &target,
+                &policy_decision.risk_level,
+            );
+
+            if config.repl.show_timings {
+                println!("{}", ui::format_timing_badge(Some(llm_duration), None));
+            }
+
+            if args.dry_run {
+                println!("{}", "Dry run complete — execution skipped.".yellow());
+                return;
+            }
+
+            // Prompt user: Run this command now? [y/N]
+            match prompt_confirmation() {
+                Ok(true) => {
+                    if policy_decision.risk_level == RiskLevel::HighRisk {
+                        let banner = policy_decision
+                            .format_security_banner()
+                            .unwrap_or_else(|| "High-risk operation detected.".to_string());
+
+                        match prompt_passcode_authentication(&banner) {
+                            Ok(true) => {
+                                println!(
+                                    "{}",
+                                    "✓ Passcode verified. Proceeding with execution...".green().bold()
+                                );
+                            }
+                            Ok(false) => {
+                                println!(
+                                    "{}",
+                                    "✗ Authentication failed or cancelled. Execution aborted.".red().bold()
+                                );
+                                return;
+                            }
+                            Err(e) => {
+                                ui::print_error(&format!("Authentication error: {:#}", e));
+                                return;
+                            }
+                        }
+                    }
+
+                    let effective_no_pager = args.no_pager || !config.repl.pager;
+                    let exec_start = std::time::Instant::now();
+                    let exec_result = execute_target(&target, effective_no_pager);
+                    let exec_duration = exec_start.elapsed();
+
+                    if let Err(e) = exec_result {
+                        ui::print_error(&format!("Execution failed: {:#}", e));
+                    }
+
+                    if config.repl.show_timings {
+                        println!("{}", ui::format_timing_badge(Some(llm_duration), Some(exec_duration)));
+                    }
+                }
+                Ok(false) => {
+                    println!("{}", "Execution skipped.".yellow());
+                }
+                Err(e) => {
+                    ui::print_error(&format!("Confirmation input error: {:#}", e));
+                }
+            }
+        }
+        _ => {
+            println!("{}", "Explaining general command using AI model...".dimmed());
+            let query = format!(
+                "Explain what the following command does, breaking down each flag, option, and argument, and describing any safety risks:\n\n```bash\n{}\n```",
+                raw_prompt
+            );
+            match client.ask_question(&query, true).await {
+                Ok(explanation) => {
+                    ui::print_question_answer(raw_prompt, &explanation, true);
+                    if config.repl.show_timings {
+                        let total_duration = llm_start.elapsed();
+                        println!("{}", ui::format_timing_badge(Some(total_duration), None));
+                    }
+                }
+                Err(e) => {
+                    ui::print_error(&format!("Failed to generate explanation: {:#}", e));
+                }
             }
         }
     }
