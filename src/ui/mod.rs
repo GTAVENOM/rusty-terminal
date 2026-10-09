@@ -139,8 +139,16 @@ pub fn get_git_branch() -> Option<String> {
 }
 
 /// Generates a dynamic, colorized prompt pair `(raw, styled)` reflecting the active CWD and Git branch.
+/// Respects configured prompt_style: "git_cwd" (default), "cwd", or "minimal".
 /// Rustyline uses `raw` for accurate column calculations / line-wrapping and `styled` for ANSI terminal output.
-pub fn get_prompt_parts() -> (String, String) {
+pub fn get_prompt_parts(prompt_style: &str) -> (String, String) {
+    if prompt_style == "minimal" {
+        return (
+            "rusty> ".to_string(),
+            format!("{} ", "rusty>".green().bold()),
+        );
+    }
+
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let home = std::env::var("HOME").ok().map(std::path::PathBuf::from);
 
@@ -158,6 +166,18 @@ pub fn get_prompt_parts() -> (String, String) {
         cwd.display().to_string()
     };
 
+    if prompt_style == "cwd" {
+        let raw = format!("rusty [{}]> ", display_path);
+        let styled = format!(
+            "{} {}{} ",
+            "rusty".cyan().bold(),
+            format!("[{}]", display_path).bright_blue(),
+            ">".green().bold()
+        );
+        return (raw, styled);
+    }
+
+    // Default: "git_cwd"
     let branch = get_git_branch();
 
     match branch {
@@ -182,6 +202,36 @@ pub fn get_prompt_parts() -> (String, String) {
             );
             (raw, styled)
         }
+    }
+}
+
+/// Formats a latency badge: [LLM: 180ms | Exec: 12ms] or [Exec: 14ms].
+pub fn format_timing_badge(
+    llm_duration: Option<std::time::Duration>,
+    exec_duration: Option<std::time::Duration>,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(llm) = llm_duration {
+        parts.push(format!("LLM: {}", format_duration(llm)));
+    }
+    if let Some(exec) = exec_duration {
+        parts.push(format!("Exec: {}", format_duration(exec)));
+    }
+
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("{}", format!("[{}]", parts.join(" | ")).dimmed())
+    }
+}
+
+/// Formats a duration nicely in milliseconds or seconds.
+pub fn format_duration(d: std::time::Duration) -> String {
+    let millis = d.as_millis();
+    if millis < 1000 {
+        format!("{}ms", millis)
+    } else {
+        format!("{:.2}s", d.as_secs_f64())
     }
 }
 
@@ -337,10 +387,32 @@ mod tests {
 
     #[test]
     fn test_get_prompt_parts() {
-        let (raw, styled) = get_prompt_parts();
+        let (raw, styled) = get_prompt_parts("git_cwd");
         assert!(raw.starts_with("rusty (main) ["));
         assert!(raw.ends_with("]> "));
         assert!(styled.contains("rusty"));
         assert!(styled.contains("main"));
+
+        let (raw_min, styled_min) = get_prompt_parts("minimal");
+        assert_eq!(raw_min, "rusty> ");
+        assert!(styled_min.contains("rusty>"));
+
+        let (raw_cwd, styled_cwd) = get_prompt_parts("cwd");
+        assert!(raw_cwd.starts_with("rusty ["));
+        assert!(raw_cwd.ends_with("]> "));
+        assert!(!raw_cwd.contains("(main)"));
+        assert!(styled_cwd.contains("rusty"));
+    }
+
+    #[test]
+    fn test_format_timing_badge() {
+        use std::time::Duration;
+        let badge = format_timing_badge(Some(Duration::from_millis(150)), Some(Duration::from_millis(12)));
+        assert!(badge.contains("LLM: 150ms"));
+        assert!(badge.contains("Exec: 12ms"));
+
+        let exec_only = format_timing_badge(None, Some(Duration::from_millis(25)));
+        assert!(exec_only.contains("Exec: 25ms"));
+        assert!(!exec_only.contains("LLM"));
     }
 }

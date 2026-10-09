@@ -24,17 +24,25 @@ pub struct Cli {
     #[arg(short = 'x', long = "execute", default_value_t = false)]
     pub execute: bool,
 
-    /// Ollama model name
-    #[arg(short = 'm', long = "model", default_value = "qwen2.5-coder:7b")]
-    pub model: String,
+    /// Ollama model name (overrides config file default)
+    #[arg(short = 'm', long = "model")]
+    pub model: Option<String>,
 
-    /// Ollama host base URL
-    #[arg(long = "host", default_value = "http://127.0.0.1:11434")]
-    pub host: String,
+    /// Ollama host base URL (overrides config file endpoint)
+    #[arg(long = "host")]
+    pub host: Option<String>,
 
     /// Explicit inference temperature override (default: 0.0 for -c, 0.7 for -q)
     #[arg(long = "temperature")]
     pub temperature: Option<f32>,
+
+    /// Initialize default configuration file at ~/.config/rusty/config.toml
+    #[arg(long = "init-config", default_value_t = false)]
+    pub init_config: bool,
+
+    /// Print current resolved configuration
+    #[arg(long = "show-config", default_value_t = false)]
+    pub show_config: bool,
 
     /// Enable verbose diagnostic trace logging (shows full transformation pipeline)
     #[arg(short = 'v', long = "verbose", default_value_t = false)]

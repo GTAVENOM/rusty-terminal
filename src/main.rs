@@ -1,4 +1,5 @@
 mod cli;
+mod config;
 mod entity;
 mod executor;
 mod ir;
@@ -10,6 +11,7 @@ mod validation;
 use clap::Parser;
 use cli::Cli;
 use colored::*;
+use config::RustyConfig;
 use executor::{
     execute_target, prompt_confirmation, prompt_passcode_authentication, PolicyEngine, RiskLevel,
 };
@@ -53,7 +55,39 @@ async fn main() {
         return;
     }
 
-    let client = OllamaClient::new(args.host.clone(), args.model.clone());
+    // 0c. Initialize default configuration file (--init-config)
+    if args.init_config {
+        match RustyConfig::init_default_config() {
+            Ok(path) => {
+                println!("{}", format!("✓ Configuration file initialized at: {}", path.display()).green().bold());
+            }
+            Err(e) => {
+                ui::print_error(&format!("Failed to initialize config file: {}", e));
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    let config = RustyConfig::load();
+
+    // 0d. Show current active configuration (--show-config)
+    if args.show_config {
+        let path = RustyConfig::find_config_file()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "Defaults (no config file found on disk)".to_string());
+        println!("{}", format!("Active Configuration Source: {}", path).cyan().bold());
+        println!("{}", "--------------------------------------------------".dimmed());
+        match toml::to_string_pretty(&config) {
+            Ok(dump) => println!("{}", dump),
+            Err(e) => eprintln!("Error formatting config: {}", e),
+        }
+        return;
+    }
+
+    let effective_host = args.host.clone().unwrap_or_else(|| config.model.endpoint.clone());
+    let effective_model = args.model.clone().unwrap_or_else(|| config.model.default.clone());
+    let client = OllamaClient::new(effective_host, effective_model);
     let registry = CommandRegistry::default_registry();
 
     // 1. Question Mode (-q)
@@ -128,10 +162,15 @@ async fn main() {
 
     if let Some(raw_prompt) = raw_command {
         let trimmed = raw_prompt.trim();
-        let shell_cmd = if trimmed.starts_with('!') {
-            Some(trimmed[1..].trim())
-        } else if trimmed.starts_with("$ ") {
-            Some(trimmed[2..].trim())
+
+        // Check for aliases in command mode
+        let expanded = config.resolve_alias(trimmed).unwrap_or_else(|| trimmed.to_string());
+        let effective_prompt = expanded.trim();
+
+        let shell_cmd = if effective_prompt.starts_with('!') {
+            Some(effective_prompt[1..].trim())
+        } else if effective_prompt.starts_with("$ ") {
+            Some(effective_prompt[2..].trim())
         } else {
             None
         };
@@ -140,18 +179,18 @@ async fn main() {
             if cmd.is_empty() {
                 println!("{}", "Usage: !<command> to execute shell command directly (e.g. !git status)".yellow());
             } else {
-                execute_shell_passthrough(cmd);
+                execute_shell_passthrough(cmd, config.repl.show_timings);
             }
             return;
         }
 
-        process_command_prompt(trimmed, &client, &args, &registry).await;
+        process_command_prompt(effective_prompt, &client, &args, &registry, &config).await;
         return;
     }
 
     // 3. Interactive Shell Session (if -i is passed, or if run without args in a TTY)
     if args.interactive || std::io::stdin().is_terminal() {
-        run_interactive_session(&client, &args, &registry).await;
+        run_interactive_session(&client, &args, &registry, &config).await;
         return;
     }
 
@@ -171,6 +210,7 @@ async fn run_interactive_session(
     client: &OllamaClient,
     args: &Cli,
     registry: &CommandRegistry,
+    config: &RustyConfig,
 ) {
     println!("{}", "=========================================================".cyan().bold());
     println!("{}", "           Rusty Terminal Interactive Shell              ".cyan().bold());
@@ -195,7 +235,7 @@ async fn run_interactive_session(
     }
 
     loop {
-        let (raw_prompt, styled_prompt) = ui::get_prompt_parts();
+        let (raw_prompt, styled_prompt) = ui::get_prompt_parts(&config.repl.prompt_style);
         let readline = rl.readline(&(raw_prompt.as_str(), styled_prompt.as_str()));
         match readline {
             Ok(line) => {
@@ -228,15 +268,35 @@ async fn run_interactive_session(
                     println!("  {}   - Explicit filesystem path target", "@path{...}".yellow());
                     println!("  {}   - Direct shell passthrough (bypasses LLM, e.g. !git status, !cargo test)", "!<cmd>".yellow());
                     println!("  {}     - Inline auto-suggestion acceptance from history", "→ (Right)".yellow());
+                    if !config.aliases.is_empty() {
+                        println!();
+                        println!("Configured Aliases:");
+                        for (alias_key, alias_val) in &config.aliases {
+                            println!("  {} -> {}", alias_key.cyan().bold(), alias_val.dimmed());
+                        }
+                    }
                     println!();
                     continue;
                 }
 
+                // Alias expansion
+                let expanded_str = if let Some(target) = config.resolve_alias(trimmed) {
+                    println!(
+                        "{}",
+                        format!("↳ Alias '{}' -> '{}'", trimmed.yellow(), target.cyan()).dimmed()
+                    );
+                    target
+                } else {
+                    trimmed.to_string()
+                };
+
+                let effective_trimmed = expanded_str.trim();
+
                 // Direct Shell Passthrough (!<command> or $ <command>)
-                let shell_cmd = if trimmed.starts_with('!') {
-                    Some(trimmed[1..].trim())
-                } else if trimmed.starts_with("$ ") {
-                    Some(trimmed[2..].trim())
+                let shell_cmd = if effective_trimmed.starts_with('!') {
+                    Some(effective_trimmed[1..].trim())
+                } else if effective_trimmed.starts_with("$ ") {
+                    Some(effective_trimmed[2..].trim())
                 } else {
                     None
                 };
@@ -245,13 +305,13 @@ async fn run_interactive_session(
                     if cmd.is_empty() {
                         println!("{}", "Usage: !<command> to execute shell command directly (e.g. !git status)".yellow());
                     } else {
-                        execute_shell_passthrough(cmd);
+                        execute_shell_passthrough(cmd, config.repl.show_timings);
                     }
                     println!();
                     continue;
                 }
 
-                process_command_prompt(trimmed, client, args, registry).await;
+                process_command_prompt(effective_trimmed, client, args, registry, config).await;
                 println!();
             }
             Err(rustyline::error::ReadlineError::Interrupted) => {
@@ -271,7 +331,7 @@ async fn run_interactive_session(
 }
 
 /// Executes a direct shell command bypassing LLM translation.
-fn execute_shell_passthrough(cmd_str: &str) {
+fn execute_shell_passthrough(cmd_str: &str, show_timings: bool) {
     let trimmed = cmd_str.trim();
 
     // Built-in 'cd' handling in REPL to update working directory immediately
@@ -310,6 +370,7 @@ fn execute_shell_passthrough(cmd_str: &str) {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     println!("{}", format!("--- Shell: {} ---", cmd_str).bright_black());
 
+    let exec_start = std::time::Instant::now();
     match std::process::Command::new(&shell)
         .arg("-c")
         .arg(cmd_str)
@@ -319,13 +380,20 @@ fn execute_shell_passthrough(cmd_str: &str) {
         .status()
     {
         Ok(status) => {
+            let exec_duration = exec_start.elapsed();
             println!();
-            if status.success() {
-                println!("{}", "✓ Shell process finished successfully.".green());
-            } else if let Some(code) = status.code() {
-                eprintln!("{}", format!("✗ Shell process exited with code: {}", code).red());
+            let badge = if show_timings {
+                format!(" {}", ui::format_timing_badge(None, Some(exec_duration)))
             } else {
-                eprintln!("{}", "✗ Shell process terminated by signal.".red());
+                String::new()
+            };
+
+            if status.success() {
+                println!("{}{}", "✓ Shell process finished successfully.".green(), badge);
+            } else if let Some(code) = status.code() {
+                eprintln!("{}{}", format!("✗ Shell process exited with code: {}", code).red(), badge);
+            } else {
+                eprintln!("{}{}", "✗ Shell process terminated by signal.".red(), badge);
             }
         }
         Err(e) => {
@@ -340,13 +408,18 @@ async fn process_command_prompt(
     client: &OllamaClient,
     args: &Cli,
     registry: &CommandRegistry,
+    config: &RustyConfig,
 ) {
     // Deterministic Entity Resolution (@path{...}, @url{...})
     let resolved = entity::parse_and_resolve_entities(raw_prompt);
 
-    let temperature = args.temperature.unwrap_or(0.0);
+    let temperature = args.temperature.or(config.model.temperature).unwrap_or(0.0);
     let inference_config = InferenceConfig::with_temperature(temperature);
 
+    let effective_model = args.model.as_deref().unwrap_or(&config.model.default);
+    let effective_host = args.host.as_deref().unwrap_or(&config.model.endpoint);
+
+    let llm_start = std::time::Instant::now();
     println!("{}", "Resolving natural language to semantic action...".dimmed());
     let (action_ir, raw_json) = match client
         .parse_action(&resolved.processed_prompt, registry, &inference_config)
@@ -358,6 +431,7 @@ async fn process_command_prompt(
             return;
         }
     };
+    let llm_duration = llm_start.elapsed();
 
     let action_ir = match action_ir {
         ActionIR::Unsupported { ref reason } => {
@@ -406,8 +480,8 @@ async fn process_command_prompt(
                 ui::print_diagnostic_trace(&ui::DiagnosticContext {
                     user_input: raw_prompt,
                     entities: &resolved.entities,
-                    model: &args.model,
-                    host: &args.host,
+                    model: effective_model,
+                    host: effective_host,
                     temperature,
                     raw_json: &raw_json,
                     action_name: "unsupported",
@@ -416,14 +490,17 @@ async fn process_command_prompt(
                 });
             }
             ui::print_unsupported(&reason);
+            if config.repl.show_timings {
+                println!("{}", ui::format_timing_badge(Some(llm_duration), None));
+            }
         }
         ActionIR::Clarify { question } => {
             if args.verbose {
                 ui::print_diagnostic_trace(&ui::DiagnosticContext {
                     user_input: raw_prompt,
                     entities: &resolved.entities,
-                    model: &args.model,
-                    host: &args.host,
+                    model: effective_model,
+                    host: effective_host,
                     temperature,
                     raw_json: &raw_json,
                     action_name: "clarify",
@@ -432,6 +509,9 @@ async fn process_command_prompt(
                 });
             }
             ui::print_clarify(&question);
+            if config.repl.show_timings {
+                println!("{}", ui::format_timing_badge(Some(llm_duration), None));
+            }
         }
         ActionIR::Execute(mut cmd_action) => {
             // Contextual post-LLM refinement: fixes LLM negation blindness and command misclassifications
@@ -443,8 +523,8 @@ async fn process_command_prompt(
                     ui::print_diagnostic_trace(&ui::DiagnosticContext {
                         user_input: raw_prompt,
                         entities: &resolved.entities,
-                        model: &args.model,
-                        host: &args.host,
+                        model: effective_model,
+                        host: effective_host,
                         temperature,
                         raw_json: &raw_json,
                         action_name: "clarify",
@@ -512,8 +592,8 @@ async fn process_command_prompt(
                 ui::print_diagnostic_trace(&ui::DiagnosticContext {
                     user_input: raw_prompt,
                     entities: &resolved.entities,
-                    model: &args.model,
-                    host: &args.host,
+                    model: effective_model,
+                    host: effective_host,
                     temperature,
                     raw_json: &raw_json,
                     action_name: cmd_action.command.as_str(),
@@ -533,14 +613,18 @@ async fn process_command_prompt(
             );
 
             // Pipeline: Policy check (capabilities + path sensitivity)
+            let effective_execute = args.execute || config.repl.auto_confirm;
             let policy_decision = PolicyEngine::evaluate(
                 &capabilities,
                 &validated_params,
-                args.execute,
+                effective_execute,
             );
 
             if args.dry_run {
                 println!("{}", "Dry run complete — execution skipped.".yellow());
+                if config.repl.show_timings {
+                    println!("{}", ui::format_timing_badge(Some(llm_duration), None));
+                }
                 return;
             }
 
@@ -550,11 +634,14 @@ async fn process_command_prompt(
                 }
                 RiskLevel::StandardMutation => {
                     // Standard mutating operations (e.g. mkdir, copy) require [y/N] confirmation
-                    if !args.execute {
+                    if !effective_execute {
                         match prompt_confirmation() {
                             Ok(true) => {}
                             Ok(false) => {
                                 println!("{}", "Execution skipped.".yellow());
+                                if config.repl.show_timings {
+                                    println!("{}", ui::format_timing_badge(Some(llm_duration), None));
+                                }
                                 return;
                             }
                             Err(e) => {
@@ -568,7 +655,7 @@ async fn process_command_prompt(
                     // High risk operations (root '/', system paths, destructive commands)
                     // require explicit passcode verification (like sudo).
                     // In non-interactive headless mode (e.g. CI runner), allow --execute to bypass.
-                    let bypass_headless = args.execute && !std::io::stdin().is_terminal();
+                    let bypass_headless = effective_execute && !std::io::stdin().is_terminal();
                     if !bypass_headless {
                         let banner = policy_decision
                             .format_security_banner()
@@ -586,6 +673,9 @@ async fn process_command_prompt(
                                     "{}",
                                     "✗ Authentication failed or cancelled. Execution aborted.".red().bold()
                                 );
+                                if config.repl.show_timings {
+                                    println!("{}", ui::format_timing_badge(Some(llm_duration), None));
+                                }
                                 return;
                             }
                             Err(e) => {
@@ -598,8 +688,17 @@ async fn process_command_prompt(
             }
 
             // Pipeline: Execute Target (direct process or builtin)
-            if let Err(e) = execute_target(&target, args.no_pager) {
+            let effective_no_pager = args.no_pager || !config.repl.pager;
+            let exec_start = std::time::Instant::now();
+            let exec_result = execute_target(&target, effective_no_pager);
+            let exec_duration = exec_start.elapsed();
+
+            if let Err(e) = exec_result {
                 ui::print_error(&format!("Execution failed: {:#}", e));
+            }
+
+            if config.repl.show_timings {
+                println!("{}", ui::format_timing_badge(Some(llm_duration), Some(exec_duration)));
             }
         }
     }
